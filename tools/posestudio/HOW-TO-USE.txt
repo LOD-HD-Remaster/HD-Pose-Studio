@@ -1,0 +1,38 @@
+HD Pose Studio with Interactive Academy v25
+
+Use Windows 11 or Windows 10 version 1903 or later, x64, with a JavaFX-compatible graphics driver and a default
+browser that opens local HTML. Unzip into a writable folder. Java is bundled.
+The app image is private and unsigned. Keep its app and runtime folders together.
+
+Before the first Studio launch, place a separately supplied Kongol field rig in
+library\AI_Models\Kongol\Field\Derivatives\runtime-rig-v3\ beside the EXE.
+The rig folder needs bind.json, native-weights.bin, mesh.trls and basecolor.png.
+Launch HD Pose Studio.exe. You can open Academy on its own at academy\index.html.
+
+  HD Pose Studio.exe              Starts the editor
+  app\, runtime\                 Application and Java runtime
+  academy\index.html             Academy landing page, available offline
+  docs\USER_MANUAL.md             Interim manual used when Academy cannot open
+  library\AI_Models\              Separately supplied character rigs and weapons
+  library\pose-studio\outputs\battle-clips\<character>\
+                                  Separately supplied prepared battle clips
+  state\poses\kongol\             Saved poses, recovery and startup error log
+  state\.hd-pose-studio\          View and layout preferences
+  state\help\                     Local browser shortcuts created by Help
+
+Keep asset masters outside the library. Some import and Explorer tools create
+workspace data under library. You can use an existing prepared rig or clip copy
+and choose a separate writable folder for Save Project As.
+
+The Help menu's first item and F1 open the lesson for the current editor tab.
+Use Open the full user manual for the Academy landing page. If Academy reports
+a missing file, restore its full folder from the ZIP. If the browser cannot open
+Help, open academy\index.html directly or use the interim manual in docs.
+
+Select a joint and rotate it with the rings or sliders. Ctrl+Z undoes an edit.
+In a loaded animation, K adds a correction at the current frame. Ctrl+S saves
+the pose or project. Use Save Project As to choose a separate destination.
+
+This editor package supports prepared local rig and clip authoring. Native game
+asset extraction, native animation preparation, and Live Game integration
+require the separate development workflow and its prerequisites.
