@@ -1117,7 +1117,7 @@ tasks.register('roseFieldTrial', JavaExec) {
   systemProperty 'roseField.review', providers.gradleProperty('roseFieldReview').getOrElse('false')
   systemProperty 'roseField.4k', providers.gradleProperty('roseField4k').getOrElse('false')
   if(providers.gradleProperty('roseFieldTrio').getOrElse('false') == 'true') {
-    def dart = file('X:/PSX/Overworld Characters/Dart')
+    def dart = file(providers.gradleProperty('dartFieldAssetRoot').getOrElse('../AI_Models/Dart/Field'))
     systemProperty 'dartfield.rescue704', 'true'
     systemProperty 'dartfield.master', new File(dart, 'source/Dart_Overworld_Master.glb').absolutePath
     systemProperty 'dartfield.assetDir', new File(dart, 'derivatives/native-bind-v2').absolutePath
@@ -1287,6 +1287,13 @@ tasks.register('poseStudioJar', Jar) {
     include 'legend/game/combat/trellis/TrellisMeshData*.class'
     include 'legend/game/combat/hd/BattleCalibrationFingerprint*.class'
     include 'legend/game/combat/hd/ImportedBattlePackageIntegrity*.class'
+    include 'legend/game/tmd/TmdHeader.class', 'legend/game/tmd/TmdPart*.class'
+    include 'legend/game/tmd/TmdCpuMesh*.class', 'legend/game/tmd/TmdPacketLayout.class'
+    include 'legend/game/tmd/TmdObjLoaderMesh*.class', 'legend/game/tmd/Polygon.class', 'legend/game/tmd/Vertex.class'
+    include 'legend/game/tim/Tim.class', 'legend/game/unpacker/FileData.class', 'legend/game/unpacker/BpeDecoder.class'
+    include 'legend/core/MathHelper.class', 'legend/core/gpu/Bpp.class', 'legend/core/gpu/Rect4i.class'
+    include 'legend/core/memory/types/IntRef.class'
+    include 'legend/core/gpu/VramTexture*.class', 'legend/core/renderer/Translucency.class'
   }
 }
 
@@ -1295,6 +1302,15 @@ tasks.register('poseStudioLibs', Copy) {
     configurations.runtimeClasspath.filter { f -> ['gson', 'joml', 'javafx-base', 'javafx-graphics', 'javafx-controls'].any { f.name.startsWith(it) } }
   }
   into layout.buildDirectory.dir('posestudio-input')
+}
+
+tasks.register('nativeActorPreviewProbe', JavaExec) {
+  dependsOn poseStudioJar, poseStudioLibs, testClasses
+  classpath = files(sourceSets.test.output.classesDirs, fileTree(layout.buildDirectory.dir('posestudio-input')) { include '*.jar' })
+  mainClass = 'legend.game.posestudio.NativeActorPreviewProbe'
+  jvmArgs '--enable-native-access=ALL-UNNAMED'
+  args providers.gradleProperty('nativeActorRetail').getOrElse('files'),
+    providers.gradleProperty('nativeActorEvidence').getOrElse(layout.buildDirectory.dir('native-actor-preview').get().asFile.absolutePath)
 }
 
 // Phase 12A: evidence and manual screenshots of the custom weapon importer (isolated copies of weapon GLBs, writes only to the output folder)

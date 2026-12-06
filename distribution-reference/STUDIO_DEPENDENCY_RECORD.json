@@ -1,5 +1,5 @@
 {
-  "distribution": "M3-4B2_FINAL_HD_POSE_STUDIO_WIN64.zip",
+  "distribution": "HD-Pose-Studio-v0.2-beta-win64.zip",
   "components": [
     {
       "jar": "gson-2.13.2.jar",
@@ -123,9 +123,9 @@
     },
     {
       "jar": "posestudio.jar",
-      "component": "9d9d64af403623937cd6252d8c3b4f7b3d10ebc5",
-      "bytes": 1050992,
-      "sha256": "76c0e9f7e4d19b903b6e9c53ab9c41b03d162f340683a45006f6a4ab102d8f3d",
+      "component": "68e19c4194153770d7361cfb9defb1ed6c42908b (remediated from b2a03d6535051a0c2c6eccd7f95182bcee33db35)",
+      "bytes": 1197144,
+      "sha256": "4c2b0fb1f2d18747aa6e9205ebd0b23cb1284b856d467a324aa64d202bfaed78",
       "embedded_notices": [],
       "matching_local_pom_license_fields": [],
       "bundled_native_members": [],

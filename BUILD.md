@@ -1,8 +1,8 @@
-# Build HD Pose Studio on Windows x64
+# Build HD Pose Studio (`v0.2-beta`) on Windows x64
 
-Use a Windows x64 JDK 25 with `jpackage` and `jmods`, PowerShell 7, and Gradle 9.1.0. Set `JAVA_HOME` to the chosen JDK. The release reference records the exact runtime metadata and component identities. [Gradle distributions](https://gradle.org/releases/) · [Corretto 25 downloads](https://docs.aws.amazon.com/corretto/latest/corretto-25-ug/downloads-list.html) · [Studio dependency record](distribution-reference/STUDIO_DEPENDENCY_RECORD.json)
+The Studio `v0.2-beta` source projection corresponds to audited Studio projection `51132e62b33d38e1a6666681ccfb89cf44585206` (remediated `68e19c4194153770d7361cfb9defb1ed6c42908b` from qualified base `b2a03d6535051a0c2c6eccd7f95182bcee33db35`). See [SOURCE-README.md](SOURCE-README.md) and [SOURCE-PROJECTION.json](SOURCE-PROJECTION.json).
 
-At the source root, generate the standard wrapper using your verified Gradle installation. Run `poseStudioJar` and `poseStudioLibs` once with dependency access to populate your local Gradle cache. The accepted packaging script subsequently runs Gradle offline and checks the frozen Academy ZIP before packaging.
+Use Windows x64 JDK 25 with `jpackage` and `jmods`, PowerShell 7 (for `Build-PoseStudioExe.ps1`), and Gradle 9.1.0. Set `JAVA_HOME` to the chosen JDK. [Gradle distributions](https://gradle.org/releases/) · [Corretto 25 downloads](https://docs.aws.amazon.com/corretto/latest/corretto-25-ug/downloads-list.html) · [Studio dependency record](distribution-reference/STUDIO_DEPENDENCY_RECORD.json)
 
 ```powershell
 gradle wrapper --gradle-version 9.1.0
@@ -14,4 +14,4 @@ gradle wrapper --gradle-version 9.1.0
   -OutputDir 'D:\Studio-Build-Output'
 ```
 
-Choose a new output directory. The application image uses the starter asset layout documented in the [Studio first steps](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/STUDIO_FIRST_STEPS.md). Use the accepted Windows ZIP when you need the exact locally qualified binary. This source handover was verified statically and clean-system build reproduction remains unverified.
+To use the exact qualified binaries, download `HD-Pose-Studio-v0.2-beta-win64.zip` and `HD-Pose-Studio-v0.2-beta-live-engine-win64.zip` from **[Releases](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/tag/v0.2-beta)**.

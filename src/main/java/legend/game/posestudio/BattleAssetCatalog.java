@@ -62,7 +62,7 @@ public final class BattleAssetCatalog {
       }
       cur = cur.getParent();
     }
-    return Path.of("X:\\PSX\\Dart Remaster Workspace");
+    return (hint == null ? Path.of(".") : hint).toAbsolutePath().normalize();
   }
 
   public static List<BattleCharacter> discoverCharacters(final Path workspaceRoot) {

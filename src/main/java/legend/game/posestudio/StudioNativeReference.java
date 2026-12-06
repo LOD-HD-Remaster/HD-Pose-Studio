@@ -5,7 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import legend.game.unpacker.FileData;
-import legend.game.unpacker.Unpacker;
+import legend.game.unpacker.BpeDecoder;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -22,7 +22,7 @@ import java.util.Locale;
  * Phase 12B.1: read-only access to the ORIGINAL game's native battle model and animation files, which calibration measures. Port of {@code tools/plos/audit_native.py} ({@code model},
  * {@code animation}, {@code rotation}) to Java, so the end-user workflow needs no Python.
  *
- * <p>Files are only ever read, from the extracted game files folder (default {@code X:\PSX\Severed_Chains_Windows\files}, or {@code -Dposestudio.gameFiles=<folder>}); nothing is written there. The
+ * <p>Files are only ever read from the selected extracted game files folder; nothing is written there. The
  * native battle model is verified against the profile (SHA-256 and the vertex fingerprint) before anything is measured, so a modified or different game data set is refused instead of calibrated.
  */
 public final class StudioNativeReference {
@@ -50,6 +50,12 @@ public final class StudioNativeReference {
     }
   }
 
+  record ClipInfo(String sha256, boolean bpe, int parts, int frames) {
+    int keys() { return this.frames / 2; }
+  }
+
+  private record ClipData(ClipInfo info, byte[] bytes) { }
+
   public final StudioNativeProfiles.Profile profile;
   public final Spec spec;
   public final Path filesDir;
@@ -72,18 +78,15 @@ public final class StudioNativeReference {
 
   /** The extracted game files folder, or null when none is found. */
   public static Path locateGameFiles() {
-    final String o = System.getProperty("posestudio.gameFiles");
-    if(o != null && !o.isBlank()) {
-      final Path p = Path.of(o);
-      return Files.isDirectory(p.resolve("characters")) ? p : null;
-    }
-    if(System.getProperty("posestudio.home") != null) {
-      return null;
-    }
-    for(final String c : new String[] {"X:/PSX/Severed_Chains_Windows/files"}) {
-      final Path p = Path.of(c);
-      if(Files.isDirectory(p.resolve("characters"))) {
-        return p;
+    final String encoded = System.getProperty("posestudio.gameFilesB64");
+    final String plain = System.getProperty("posestudio.gameFiles");
+    if(encoded != null || plain != null && !plain.isBlank()) {
+      try {
+        final String path = encoded == null ? plain : new String(java.util.Base64.getDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8);
+        final Path p = Path.of(path);
+        return Files.isDirectory(p.resolve("characters")) ? p : null;
+      } catch(final IllegalArgumentException ex) {
+        return null;
       }
     }
     return null;
@@ -229,39 +232,62 @@ public final class StudioNativeReference {
     if(!Files.isRegularFile(file)) {
       throw new IOException("The native animation " + file + " was not found.");
     }
-    byte[] bytes = Files.readAllBytes(file);
+    return readClip(file.getFileName().toString(), Files.readAllBytes(file), expectedParts);
+  }
+
+  static NativeClip readClip(final String name, final byte[] bytes, final int expectedParts) throws IOException {
+    final ClipData data = clipData(bytes, expectedParts);
     final NativeClip c = new NativeClip();
-    c.sha256 = StudioCharacterGlb.sha256(bytes);
-    if(bytes.length >= 8 && u32(bytes, 4) == BPE_MAGIC) {
-      c.bpe = true;
-      bytes = Unpacker.decompress(new FileData(bytes));
-    }
-    c.name = file.getFileName().toString();
-    final ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-    if(bytes.length < 16) {
-      throw new IOException("The native animation is too small.");
-    }
-    final int n = bb.getShort(12) & 0xFFFF;
-    final int frames = bb.getShort(14) & 0xFFFF;
-    final int keys = frames / 2;
-    if(n <= 0 || n > 64 || keys <= 0 || 16L + (long)keys * n * 12 > bytes.length) {
-      throw new IOException("The native animation is damaged (" + n + " parts, " + frames + " frames).");
-    }
-    if(expectedParts > 0 && n != expectedParts) {
-      throw new IOException("The native animation has " + n + " parts but the character model has " + expectedParts + ".");
-    }
-    c.partCount = n;
-    c.totalFrames = frames;
-    c.poses = new short[keys][n][6];
-    for(int k = 0; k < keys; k++) {
-      for(int p = 0; p < n; p++) {
-        final int o = 16 + (k * n + p) * 12;
+    c.sha256 = data.info.sha256;
+    c.bpe = data.info.bpe;
+    c.name = name;
+    c.partCount = data.info.parts;
+    c.totalFrames = data.info.frames;
+    final ByteBuffer bb = ByteBuffer.wrap(data.bytes).order(ByteOrder.LITTLE_ENDIAN);
+    c.poses = new short[data.info.keys()][c.partCount][6];
+    for(int k = 0; k < c.poses.length; k++) {
+      for(int p = 0; p < c.partCount; p++) {
+        final int o = 16 + (k * c.partCount + p) * 12;
         for(int v = 0; v < 6; v++) {
           c.poses[k][p][v] = bb.getShort(o + v * 2);
         }
       }
     }
     return c;
+  }
+
+  static ClipInfo inspectClip(final byte[] bytes, final int expectedParts) throws IOException {
+    return clipData(bytes, expectedParts).info;
+  }
+
+  private static ClipData clipData(byte[] bytes, final int expectedParts) throws IOException {
+    final String sha256 = StudioCharacterGlb.sha256(bytes);
+    final boolean bpe = bytes.length >= 8 && u32(bytes, 4) == BPE_MAGIC;
+    if(bpe) {
+      try {
+        bytes = BpeDecoder.decompress(new FileData(bytes), 16 * 1024 * 1024);
+      } catch(final RuntimeException ex) {
+        throw new IOException("The native animation has invalid BPE data.", ex);
+      }
+    }
+    final ByteBuffer bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+    if(bytes.length < 16) {
+      throw new IOException("The native animation is too small.");
+    }
+    final int magic = bb.getInt(0);
+    if(magic == 0x00424d43 || magic == 0x00424d4c || magic == 0x10 || magic == 0x11) {
+      throw new IOException("The native resource uses an unsupported animation format.");
+    }
+    final int n = bb.getShort(12) & 0xFFFF;
+    final int frames = bb.getShort(14) & 0xFFFF;
+    final int keys = frames / 2;
+    if(n <= 0 || n > 128 || keys <= 0 || (long)keys * n > 262_144 || 16L + (long)keys * n * 12 > bytes.length) {
+      throw new IOException("The native animation is damaged (" + n + " parts, " + frames + " frames).");
+    }
+    if(expectedParts > 0 && n != expectedParts) {
+      throw new IOException("The native animation has " + n + " parts but the character model has " + expectedParts + ".");
+    }
+    return new ClipData(new ClipInfo(sha256, bpe, n, frames), bytes);
   }
 
   /** Rotation matrix (row-major) of a native part: angles in 1/4096 turn, R = Rz * Ry * Rx ({@code audit_native.rotation}). */

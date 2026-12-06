@@ -250,6 +250,9 @@ public final class LiveGameClient implements AutoCloseable {
           while(this.wanted) {
             final JsonObject req = new JsonObject();
             req.addProperty("type", "snapshot");
+            if(connected.capabilities().contains(NativeActors.CAPABILITY)) {
+              req.addProperty(NativeActors.FIELD, true);
+            }
             final long t0 = System.nanoTime();
             final JsonObject resp = this.request(in, out, req, "snapshot");
             if("error".equals(str(resp, "type"))) {

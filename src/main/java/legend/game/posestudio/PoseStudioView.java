@@ -3263,7 +3263,9 @@ public final class PoseStudioView {
     final javafx.scene.control.TitledPane diagnostics = new javafx.scene.control.TitledPane("Live Game diagnostics", new VBox(6, this.liveKey, this.liveTiming, this.liveSyncInfo,
       sessionLabel, this.liveSessionField, new FlowPane(6, 4, this.btnLivePin, this.btnLivePinRecent), this.liveDiag));
     diagnostics.setExpanded(false);
-    final VBox box = new VBox(8, this.liveStatusLabel, buttons, this.liveGameBox, this.liveMessage,
+    final Button nativeActors = new Button("Live Actors…");
+    nativeActors.setOnAction(event -> PoseStudioApp.showNativeActors(this));
+    final VBox box = new VBox(8, this.liveStatusLabel, buttons, this.liveGameBox, this.liveMessage, nativeActors,
       new Label("Live character"), this.liveInstanceBox, this.liveCharacter, this.liveModeLabel, modeButtons,
       this.liveObservation.status(), this.liveAnimation, this.btnLiveEditCurrent, this.liveLatchedLabel,
       new Label("Recently observed animations"), this.liveRecentBox, this.livePhaseSubBox, this.btnLiveOpenTimeline,
@@ -4576,7 +4578,9 @@ public final class PoseStudioView {
     }
     if(sel == null) {
       this.liveCharacter.setText(st.state() == LiveGameClient.State.CONNECTED
-        ? (snap != null && !snap.domainReason().isEmpty() ? "No supported character to show. " + snap.domainReason() : "No supported character to show.")
+        ? (snap != null && snap.nativeActors().version() == 1
+          ? "No HD battle character is being observed. Open Live Actors to inspect native models."
+          : snap != null && !snap.domainReason().isEmpty() ? "No supported character to show. " + snap.domainReason() : "No supported character to show.")
         : (st.state() == LiveGameClient.State.DISCONNECTED ? "Start a development game with the live bridge enabled, then press Connect." : ""));
       if(this.liveSelectedId != null && snap != null && st.state() == LiveGameClient.State.CONNECTED && snap.find(this.liveSelectedId) == null) {
         this.liveCharacter.setText("The character you were looking at is no longer in the game. " + this.liveCharacter.getText());
@@ -6510,7 +6514,9 @@ public final class PoseStudioView {
     final MenuItem mExplorer = new MenuItem("Scene Explorer...  (Ctrl+Shift+E)");
     mExplorer.setAccelerator(new javafx.scene.input.KeyCodeCombination(KeyCode.E, javafx.scene.input.KeyCombination.SHORTCUT_DOWN, javafx.scene.input.KeyCombination.SHIFT_DOWN));
     mExplorer.setOnAction(e -> PoseStudioApp.showSceneExplorer(this));
-    fileMenu.getItems().addAll(mExplorer, new SeparatorMenuItem(), mLoadAnim, mLoadProj, mSaveProj, mSaveProjAs, mRecoverPrevious, mRecover,
+    final MenuItem mNativeActors = new MenuItem("Native Actor Inspection…");
+    mNativeActors.setOnAction(e -> PoseStudioApp.showNativeActors(this));
+    fileMenu.getItems().addAll(mExplorer, mNativeActors, new SeparatorMenuItem(), mLoadAnim, mLoadProj, mSaveProj, mSaveProjAs, mRecoverPrevious, mRecover,
       new SeparatorMenuItem(), mImportCorr, mExportCorr, mCorrectionFolder, new SeparatorMenuItem(), mSavePose, mExportPose, new SeparatorMenuItem(), mImportWeapon,
       mOpenImported, new SeparatorMenuItem(), mImportCharacter, mOpenCharacter);
 

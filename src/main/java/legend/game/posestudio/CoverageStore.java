@@ -255,7 +255,7 @@ final class CoverageStore {
     }
   }
 
-  private static void checkWritePath(final Path file) throws IOException {
+  static void checkWritePath(final Path file) throws IOException {
     Path existing = file.toAbsolutePath().normalize();
     while(existing != null && !Files.exists(existing)) {
       existing = existing.getParent();
@@ -266,8 +266,13 @@ final class CoverageStore {
   }
 
   private static boolean protectedPath(final Path path) {
-    final String normalized = path.toString().replace('\\', '/').toLowerCase(Locale.ROOT);
-    return normalized.equals("x:/psx/severed_chains_windows") || normalized.startsWith("x:/psx/severed_chains_windows/");
+    for(Path folder = path; folder != null; folder = folder.getParent()) {
+      if(folder.getFileName() != null && "Severed_Chains_Windows".equalsIgnoreCase(folder.getFileName().toString())
+        || Files.isRegularFile(folder.resolve("files/SCUS_944.91")) || Files.isRegularFile(folder.resolve("SCUS_944.91"))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static MessageDigest digest() {

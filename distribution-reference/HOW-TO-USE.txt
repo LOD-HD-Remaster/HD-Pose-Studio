@@ -1,38 +1,12 @@
-HD Pose Studio with Interactive Academy v25
+# HD Pose Studio v0.2-beta for Windows x64
 
-Use Windows 11 or Windows 10 version 1903 or later, x64, with a JavaFX-compatible graphics driver and a default
-browser that opens local HTML. Unzip into a writable folder. Java is bundled.
-The app image is private and unsigned. Keep its app and runtime folders together.
+1. Extract the Studio ZIP to a writable folder. Keep app and runtime beside the launcher. Bundled Java is supported when the Studio installation path is ASCII. Use Launch Studio.cmd for live inspection. If the folder path contains non-ASCII characters, the launcher asks for an external Windows x64 Java 25 installation and uses an ASCII TEMP folder for JavaFX libraries.
+2. Extract the previously published Studio Starter Assets ZIP into this folder so library sits beside Launch Studio.cmd. The starter rig opens the existing HD editor. Keep other prepared rigs and clips in your own library.
+3. For live inspection, extract the separate Studio Live Game v0.2-beta ZIP beside the HD Pose Studio folder and follow its README. Retain both folder names. Start the game with your own extracted NTSC-U files. The matching game and Studio checkpoints are 4ce74ecaf83ee7ff4cd1ce3cd144a8ef147dfd5f and 68e19c4194153770d7361cfb9defb1ed6c42908b. Player v0.1.1-beta serves a separate compatibility target.
+4. Run Launch Studio.cmd. Enter the extracted files folder and the Studio Live Game folder. For offline HD editing, leave those prompts blank.
+5. Use Live Game to connect. In Native Actor Explorer, select a supported actor instance to inspect its geometry, part hierarchy, textured preview and available reference animations. Use the bookmark and local export controls for offline reference.
 
-Before the first Studio launch, place a separately supplied Kongol field rig in
-library\AI_Models\Kongol\Field\Derivatives\runtime-rig-v3\ beside the EXE.
-The rig folder needs bind.json, native-weights.bin, mesh.trls and basecolor.png.
-Launch HD Pose Studio.exe. You can open Academy on its own at academy\index.html.
+The Studio Starter Assets are available on the v0.1.0-beta Assets release.
+https://github.com/LOD-HD-Remaster/LOD-HD-Assets/releases/tag/v0.1.0-beta
 
-  HD Pose Studio.exe              Starts the editor
-  app\, runtime\                 Application and Java runtime
-  academy\index.html             Academy landing page, available offline
-  docs\USER_MANUAL.md             Interim manual used when Academy cannot open
-  library\AI_Models\              Separately supplied character rigs and weapons
-  library\pose-studio\outputs\battle-clips\<character>\
-                                  Separately supplied prepared battle clips
-  state\poses\kongol\             Saved poses, recovery and startup error log
-  state\.hd-pose-studio\          View and layout preferences
-  state\help\                     Local browser shortcuts created by Help
-
-Keep asset masters outside the library. Some import and Explorer tools create
-workspace data under library. You can use an existing prepared rig or clip copy
-and choose a separate writable folder for Save Project As.
-
-The Help menu's first item and F1 open the lesson for the current editor tab.
-Use Open the full user manual for the Academy landing page. If Academy reports
-a missing file, restore its full folder from the ZIP. If the browser cannot open
-Help, open academy\index.html directly or use the interim manual in docs.
-
-Select a joint and rotate it with the rings or sliders. Ctrl+Z undoes an edit.
-In a loaded animation, K adds a correction at the current frame. Ctrl+S saves
-the pose or project. Use Save Project As to choose a separate destination.
-
-This editor package supports prepared local rig and clip authoring. Native game
-asset extraction, native animation preparation, and Live Game integration
-require the separate development workflow and its prerequisites.
+Actor Explorer provides native references. Existing HD authoring workflows use compatible prepared rigs and clips. Keep original game files, session tokens and exported native references private.

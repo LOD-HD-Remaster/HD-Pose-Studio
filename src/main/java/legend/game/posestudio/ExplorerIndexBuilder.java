@@ -1005,7 +1005,7 @@ public final class ExplorerIndexBuilder {
   }
 
   private static String exportCommand(final String charId, final BattleAssetCatalog.BattleCharacter bc, final String drgnFile, final String addition) {
-    return "engine\\Severed-Chains\\tools\\hdbattle\\Export-BattleAnimation.ps1 -Character " + charId + " -RigDir '" + bc.rigDir() + "' -AnimFile 'X:\\PSX\\Severed_Chains_Windows\\files\\SECT\\DRGN0.BIN\\" + drgnFile
+    return "engine\\Severed-Chains\\tools\\hdbattle\\Export-BattleAnimation.ps1 -Character " + charId + " -RigDir '" + bc.rigDir() + "' -AnimFile '<extracted files folder>\\SECT\\DRGN0.BIN\\" + drgnFile
       + "\\<slot>' -OutFile '<output folder>\\" + addition.toLowerCase(Locale.ROOT).replace(' ', '-') + "-<slot>.anim.json' -ClipType addition_hit -Addition " + addition.toLowerCase(Locale.ROOT).replace(' ', '_') + " -DrgnDir " + drgnFile + " -Slot <slot>"
       + (bc.weaponDir() != null ? " -WeaponDir '" + bc.weaponDir() + "'" : "");
   }

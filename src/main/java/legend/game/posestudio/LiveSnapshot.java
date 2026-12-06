@@ -11,7 +11,10 @@ import java.util.List;
  * Phase 11A: an immutable, parsed copy of one development-bridge snapshot (protocol 1). Parsing is tolerant of missing optional parts but never invents a value: a field the game reported as unknown,
  * unavailable or unsupported keeps that status and its reason.
  */
-public record LiveSnapshot(String sessionId, long seq, String engineId, String engineIdStatus, String domain, String domainStatus, String domainReason, String sceneText, List<Instance> instances, long receivedNanos, Game game) {
+public record LiveSnapshot(String sessionId, long seq, String engineId, String engineIdStatus, String domain, String domainStatus, String domainReason, String sceneText, List<Instance> instances, long receivedNanos, Game game, NativeActors.Snapshot nativeActors) {
+  public LiveSnapshot(final String sessionId, final long seq, final String engineId, final String engineIdStatus, final String domain, final String domainStatus, final String domainReason, final String sceneText, final List<Instance> instances, final long receivedNanos, final Game game) {
+    this(sessionId, seq, engineId, engineIdStatus, domain, domainStatus, domainReason, sceneText, instances, receivedNanos, game, NativeActors.Snapshot.UNAVAILABLE);
+  }
   /** The game's pause state (Phase 11C): {@code pausedBy} is none, bridge (this Studio or another controller) or game (paused by something else). */
   public record Game(boolean known, boolean paused, String pausedBy, String owner, long ticksStepped, int stepsPending, String stepUnit, long battleGeneration) {
     public static final Game UNKNOWN = new Game(false, false, "none", "", 0, 0, "", 0);
@@ -97,7 +100,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
       sceneText = str(v, "kind", "?") + " stage " + (int)num(v, "stage", -1) + ", encounter " + (int)num(v, "encounter_id", -1);
     }
     return new LiveSnapshot(str(s, "session_id", ""), (long)num(s, "seq", 0), str(engine, "value", ""), str(engine, "status", "unknown"), str(domain, "value", ""), str(domain, "status", "unknown"), str(domain, "reason", ""),
-      sceneText, List.copyOf(list), receivedNanos, parseGame(s));
+      sceneText, List.copyOf(list), receivedNanos, parseGame(s), NativeActors.parse(s));
   }
 
   private static Game parseGame(final JsonObject s) {

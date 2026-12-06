@@ -32,7 +32,20 @@ public final class PoseStudioApp extends Application {
 
   /** Phase 13: one Scene Explorer window for the whole application. It outlives a context switch (the editor view is replaced, the explorer is not) and always talks to the current view. */
   private static SceneExplorerPanel explorer;
+  private static NativeActorInspector nativeActors;
   private PauseTransition selftestWait;
+
+  static void showNativeActors(final PoseStudioView from) {
+    if(from.isDisposed()) {
+      return;
+    }
+    if(nativeActors == null) {
+      final var owner = from.root().getScene() == null ? null : from.root().getScene().getWindow();
+      nativeActors = new NativeActorInspector(owner, () -> current == null ? null : current.explorerLive(),
+        () -> current == null ? ExperienceMode.defaultMode() : current.experienceMode());
+    }
+    nativeActors.show();
+  }
 
   static synchronized void showSceneExplorer(final PoseStudioView from) {
     if(from.isDisposed()) {
@@ -225,6 +238,10 @@ public final class PoseStudioApp extends Application {
     if(explorer != null) {
       explorer.dispose();
       explorer = null;
+    }
+    if(nativeActors != null) {
+      nativeActors.close();
+      nativeActors = null;
     }
     if(current != null) {
       current.dispose();

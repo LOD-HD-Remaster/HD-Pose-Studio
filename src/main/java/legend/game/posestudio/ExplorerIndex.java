@@ -239,9 +239,7 @@ public final class ExplorerIndex {
   /** Writes through a temporary file in the same folder so a crash or cancel never leaves a half-written cache. Refuses the protected installation. */
   public void write(final Path file) throws IOException {
     final Path abs = file.toAbsolutePath().normalize();
-    if(abs.toString().replace('\\', '/').toLowerCase().startsWith("x:/psx/severed_chains_windows")) {
-      throw new IOException("Refusing to write inside the protected installation.");
-    }
+    CoverageStore.checkWritePath(abs);
     Files.createDirectories(abs.getParent());
     final Path tmp = abs.resolveSibling(abs.getFileName() + ".tmp");
     Files.write(tmp, this.toBytes());
