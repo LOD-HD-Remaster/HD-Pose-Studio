@@ -63,8 +63,86 @@ final class StudioTearMeter {
     }
   }
 
+  List<double[][]> keyLinears() {
+    return this.keyLin;
+  }
+
+  List<double[][]> keyOffsets() {
+    return this.keyPos;
+  }
+
   int keys() {
     return this.keyLin.size();
+  }
+
+  /** Vertex positions of one key under the given skin (native units), into {@code px}. */
+  void pose(final int key, final int[] joints, final float[] weights, final float[] px) {
+    final double[][] lin = this.keyLin.get(key);
+    final double[][] pos = this.keyPos.get(key);
+    for(int v = 0; v < this.m.vertexCount; v++) {
+      double x = 0, y = 0, z = 0;
+      for(int k = 0; k < 4; k++) {
+        final float w = weights[v * 4 + k];
+        if(w == 0) {
+          continue;
+        }
+        final int j = joints[v * 4 + k];
+        final double[] l = lin[j];
+        final double dx = (double)this.m.positions[v * 3] - this.m.pivots[j][0], dy = (double)this.m.positions[v * 3 + 1] - this.m.pivots[j][1], dz = (double)this.m.positions[v * 3 + 2] - this.m.pivots[j][2];
+        x += w * (l[0] * dx + l[1] * dy + l[2] * dz + pos[j][0]);
+        y += w * (l[3] * dx + l[4] * dy + l[5] * dz + pos[j][1]);
+        z += w * (l[6] * dx + l[7] * dy + l[8] * dz + pos[j][2]);
+      }
+      px[v * 3] = (float)x;
+      px[v * 3 + 1] = (float)y;
+      px[v * 3 + 2] = (float)z;
+    }
+  }
+
+  private StudioSeamGroups seamGroups;
+
+  StudioSeamGroups seams() {
+    if(this.seamGroups == null) {
+      this.seamGroups = StudioSeamGroups.of(this.m);
+    }
+    return this.seamGroups;
+  }
+
+  /**
+   * M5-F.2C: how far the members of every shared-position group drift apart under pose. A group is open in a key when two members are more than 1e-4 of the native body height apart; the
+   * worst gap is over all groups and keys. Unlike the tear count this sees cracks along texture seams, which no mesh edge crosses.
+   */
+  StudioCharacterCalibration.SeamStats measureSeams(final int[] joints, final float[] weights) {
+    final StudioSeamGroups sg = this.seams();
+    final float[] px = new float[this.m.vertexCount * 3];
+    final boolean[] open = new boolean[sg.groupCount];
+    final double tolerance = 1e-4 * (this.minLength / 0.012);
+    double worst = 0;
+    for(int key = 0; key < this.keyLin.size(); key++) {
+      this.pose(key, joints, weights, px);
+      for(int g = 0; g < sg.groupCount; g++) {
+        if(sg.size(g) < 2) {
+          continue;
+        }
+        final int a = sg.members[sg.start[g]];
+        for(int i = sg.start[g] + 1; i < sg.start[g + 1]; i++) {
+          final int b = sg.members[i];
+          final double dx = (double)px[a * 3] - px[b * 3], dy = (double)px[a * 3 + 1] - px[b * 3 + 1], dz = (double)px[a * 3 + 2] - px[b * 3 + 2];
+          final double gap = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          worst = Math.max(worst, gap);
+          if(gap > tolerance) {
+            open[g] = true;
+          }
+        }
+      }
+    }
+    int openGroups = 0;
+    for(final boolean o : open) {
+      if(o) {
+        openGroups++;
+      }
+    }
+    return new StudioCharacterCalibration.SeamStats(sg.groupCount, sg.sharedGroups, sg.divergingGroups(joints, weights), openGroups, worst, this.keyLin.size());
   }
 
   Measurement measure(final int[] joints, final float[] weights) {
@@ -73,26 +151,7 @@ final class StudioTearMeter {
     int worstKey = 0;
     double longest = 0;
     for(int key = 0; key < this.keyLin.size(); key++) {
-      final double[][] lin = this.keyLin.get(key);
-      final double[][] pos = this.keyPos.get(key);
-      for(int v = 0; v < this.m.vertexCount; v++) {
-        double x = 0, y = 0, z = 0;
-        for(int k = 0; k < 4; k++) {
-          final float w = weights[v * 4 + k];
-          if(w == 0) {
-            continue;
-          }
-          final int j = joints[v * 4 + k];
-          final double[] l = lin[j];
-          final double dx = (double)this.m.positions[v * 3] - this.m.pivots[j][0], dy = (double)this.m.positions[v * 3 + 1] - this.m.pivots[j][1], dz = (double)this.m.positions[v * 3 + 2] - this.m.pivots[j][2];
-          x += w * (l[0] * dx + l[1] * dy + l[2] * dz + pos[j][0]);
-          y += w * (l[3] * dx + l[4] * dy + l[5] * dz + pos[j][1]);
-          z += w * (l[6] * dx + l[7] * dy + l[8] * dz + pos[j][2]);
-        }
-        px[v * 3] = (float)x;
-        px[v * 3 + 1] = (float)y;
-        px[v * 3 + 2] = (float)z;
-      }
+      this.pose(key, joints, weights, px);
       int count = 0;
       for(int i = 0; i < this.rest.length; i++) {
         if(this.rest[i] <= 1e-5) {

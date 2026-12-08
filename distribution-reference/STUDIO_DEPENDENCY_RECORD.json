@@ -1,224 +1,60 @@
 {
-  "distribution": "HD-Pose-Studio-v0.2-beta-win64.zip",
+  "distribution": "HD-Pose-Studio-v0.3-beta-win64.zip",
   "components": [
     {
       "jar": "gson-2.13.2.jar",
-      "component": "com.google.code.gson:gson:2.13.2",
       "bytes": 289901,
-      "sha256": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [],
-      "upstream_source_route": "https://github.com/google/gson/tree/gson-parent-2.13.2",
-      "maven_source_candidate": "https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.13.2/gson-2.13.2-sources.jar",
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Retain listed notices and review source obligations for the exact package"
-    },
-    {
-      "jar": "javafx-base-21.0.1-win.jar",
-      "component": "org.openjfx:javafx-base:21.0.1",
-      "bytes": 754326,
-      "sha256": "0a46d1c7c69e177b937612574647eb54a31c6498cba6ee5ea20a0e8c2d4c2444",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [],
-      "upstream_source_route": "https://github.com/openjdk/jfx21u",
-      "maven_source_candidate": "https://repo.maven.apache.org/maven2/org/openjfx/javafx-base/21.0.1/javafx-base-21.0.1-sources.jar",
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Retain listed notices and review source obligations for the exact package"
-    },
-    {
-      "jar": "javafx-controls-21.0.1-win.jar",
-      "component": "org.openjfx:javafx-controls:21.0.1",
-      "bytes": 2585104,
-      "sha256": "c030356e6ba7860257d2de7587508989af77d1bae8c58e670100f991bc9e573c",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [],
-      "upstream_source_route": "https://github.com/openjdk/jfx21u",
-      "maven_source_candidate": "https://repo.maven.apache.org/maven2/org/openjfx/javafx-controls/21.0.1/javafx-controls-21.0.1-sources.jar",
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Retain listed notices and review source obligations for the exact package"
-    },
-    {
-      "jar": "javafx-graphics-21.0.1-win.jar",
-      "component": "org.openjfx:javafx-graphics:21.0.1",
-      "bytes": 5918808,
-      "sha256": "3650023a3d1de09fba0db9045dbaa995abdef2bfa316188bd6ae674023ae2e28",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [
-        "api-ms-win-core-console-l1-1-0.dll",
-        "api-ms-win-core-console-l1-2-0.dll",
-        "api-ms-win-core-datetime-l1-1-0.dll",
-        "api-ms-win-core-debug-l1-1-0.dll",
-        "api-ms-win-core-errorhandling-l1-1-0.dll",
-        "api-ms-win-core-file-l1-1-0.dll",
-        "api-ms-win-core-file-l1-2-0.dll",
-        "api-ms-win-core-file-l2-1-0.dll",
-        "api-ms-win-core-handle-l1-1-0.dll",
-        "api-ms-win-core-heap-l1-1-0.dll",
-        "api-ms-win-core-interlocked-l1-1-0.dll",
-        "api-ms-win-core-libraryloader-l1-1-0.dll",
-        "api-ms-win-core-localization-l1-2-0.dll",
-        "api-ms-win-core-memory-l1-1-0.dll",
-        "api-ms-win-core-namedpipe-l1-1-0.dll",
-        "api-ms-win-core-processenvironment-l1-1-0.dll",
-        "api-ms-win-core-processthreads-l1-1-0.dll",
-        "api-ms-win-core-processthreads-l1-1-1.dll",
-        "api-ms-win-core-profile-l1-1-0.dll",
-        "api-ms-win-core-rtlsupport-l1-1-0.dll",
-        "api-ms-win-core-string-l1-1-0.dll",
-        "api-ms-win-core-synch-l1-1-0.dll",
-        "api-ms-win-core-synch-l1-2-0.dll",
-        "api-ms-win-core-sysinfo-l1-1-0.dll",
-        "api-ms-win-core-timezone-l1-1-0.dll",
-        "api-ms-win-core-util-l1-1-0.dll",
-        "api-ms-win-crt-conio-l1-1-0.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-environment-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-multibyte-l1-1-0.dll",
-        "api-ms-win-crt-private-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "api-ms-win-crt-time-l1-1-0.dll",
-        "api-ms-win-crt-utility-l1-1-0.dll",
-        "decora_sse.dll",
-        "glass.dll",
-        "javafx_font.dll",
-        "javafx_iio.dll",
-        "msvcp140.dll",
-        "msvcp140_1.dll",
-        "msvcp140_2.dll",
-        "prism_common.dll",
-        "prism_d3d.dll",
-        "prism_sw.dll",
-        "ucrtbase.dll",
-        "vcruntime140.dll",
-        "vcruntime140_1.dll"
-      ],
-      "upstream_source_route": "https://github.com/openjdk/jfx21u",
-      "maven_source_candidate": "https://repo.maven.apache.org/maven2/org/openjfx/javafx-graphics/21.0.1/javafx-graphics-21.0.1-sources.jar",
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Native build inputs, ancillary terms and source delivery require final review"
+      "sha256": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0"
     },
     {
       "jar": "joml-1.10.8.jar",
-      "component": "org.joml:joml:1.10.8",
       "bytes": 778846,
-      "sha256": "bf19510145178df82cd3bd37edd514c13f411531ec5545299fd3abcbc98fe7c2",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [],
-      "upstream_source_route": "https://github.com/JOML-CI/JOML/tree/1.10.8",
-      "maven_source_candidate": "https://repo.maven.apache.org/maven2/org/joml/joml/1.10.8/joml-1.10.8-sources.jar",
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Retain listed notices and review source obligations for the exact package"
+      "sha256": "bf19510145178df82cd3bd37edd514c13f411531ec5545299fd3abcbc98fe7c2"
+    },
+    {
+      "jar": "lwjgl-3.4.3-natives-linux.jar",
+      "bytes": 137717,
+      "sha256": "d719e545a6db4ea87eb64d55630ba628755572bb5b56d51a1548347b5354cadb"
+    },
+    {
+      "jar": "lwjgl-3.4.3-natives-windows.jar",
+      "bytes": 178848,
+      "sha256": "19949bca7b780f55e5d2db12ac061a7657a4c1b7c860c30607f5406e7017aa2b"
+    },
+    {
+      "jar": "lwjgl-3.4.3.jar",
+      "bytes": 1255440,
+      "sha256": "46eeca5471833c3cf5da3c1da015b41e3bb3eb16dd3da03f366886da10096751"
+    },
+    {
+      "jar": "lwjgl-assimp-3.4.3-natives-windows.jar",
+      "bytes": 3151351,
+      "sha256": "459c624bb6947469e7081acdec6089580b9c8f42c357adeb1ae83bc76267a0e4"
+    },
+    {
+      "jar": "lwjgl-assimp-3.4.3.jar",
+      "bytes": 259902,
+      "sha256": "6e42be582e5215a0d94a7fe098076426a988cc1c039287ba4eed8a73c4a78a5c"
+    },
+    {
+      "jar": "lwjgl-stb-3.4.3-natives-linux.jar",
+      "bytes": 286507,
+      "sha256": "5c66a2f11b18062b62ef9c6433f753720f7bdad44b18ab4078a0a6404a64a720"
+    },
+    {
+      "jar": "lwjgl-stb-3.4.3-natives-windows.jar",
+      "bytes": 293076,
+      "sha256": "28dc585f78f577c9773078bd7545d3e97700dfaa2f440c2e31f286321e26063d"
+    },
+    {
+      "jar": "lwjgl-stb-3.4.3.jar",
+      "bytes": 143041,
+      "sha256": "544753f5e49c53580949b9f1fc341f0e434991303c93d5a428fbaafaacc2cd69"
     },
     {
       "jar": "posestudio.jar",
-      "component": "68e19c4194153770d7361cfb9defb1ed6c42908b (remediated from b2a03d6535051a0c2c6eccd7f95182bcee33db35)",
-      "bytes": 1197144,
-      "sha256": "4c2b0fb1f2d18747aa6e9205ebd0b23cb1284b856d467a324aa64d202bfaed78",
-      "embedded_notices": [],
-      "matching_local_pom_license_fields": [],
-      "bundled_native_members": [],
-      "upstream_source_route": null,
-      "maven_source_candidate": null,
-      "ffmpeg_embedded_configuration_strings": [],
-      "release_disposition": "Retain listed notices and review source obligations for the exact package"
+      "bytes": 1453229,
+      "sha256": "e5c5194ff8660651059b4a92891fd5671551610367eae8e54cf2129406bc3209"
     }
-  ],
-  "runtime": "Amazon Corretto 25+36-LTS, Corretto 25.0.0.36.2",
-  "runtime_source_route": "https://github.com/corretto/corretto-25",
-  "runtime_evidence": "distribution-reference/runtime/release, build-jdk-release.txt and runtime/legal/",
-  "accompanying_license_files": [
-    {
-      "path": "distribution-reference/licenses/gson/LICENSE",
-      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source_url": "https://raw.githubusercontent.com/google/gson/gson-parent-2.13.2/LICENSE"
-    },
-    {
-      "path": "distribution-reference/licenses/joml/LICENSE",
-      "sha256": "c48b908c4d3d0b2b83c21dd7b236f98d10c12721bcf7965d12c68a2814ae787d",
-      "source_url": "https://raw.githubusercontent.com/JOML-CI/JOML/1.10.8/LICENSE"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.base/ADDITIONAL_LICENSE_INFO",
-      "sha256": "a69bce275ba7a3570af6579cb0f55682cd75fedfcd49e0e8e9022270c447c916",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.base/ADDITIONAL_LICENSE_INFO"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.base/ASSEMBLY_EXCEPTION",
-      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.base/ASSEMBLY_EXCEPTION"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.base/LICENSE",
-      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.base/LICENSE"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.controls/ADDITIONAL_LICENSE_INFO",
-      "sha256": "a69bce275ba7a3570af6579cb0f55682cd75fedfcd49e0e8e9022270c447c916",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.controls/ADDITIONAL_LICENSE_INFO"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.controls/ASSEMBLY_EXCEPTION",
-      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.controls/ASSEMBLY_EXCEPTION"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.controls/LICENSE",
-      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.controls/LICENSE"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.graphics/ADDITIONAL_LICENSE_INFO",
-      "sha256": "a69bce275ba7a3570af6579cb0f55682cd75fedfcd49e0e8e9022270c447c916",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.graphics/ADDITIONAL_LICENSE_INFO"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.graphics/ASSEMBLY_EXCEPTION",
-      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.graphics/ASSEMBLY_EXCEPTION"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.graphics/jpeg_fx.md",
-      "sha256": "a7bb58d9ed7f118480aaad20c318d1e5d4693ba6a4db5101903065ec5552c8b5",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.graphics/jpeg_fx.md"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.graphics/LICENSE",
-      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.graphics/LICENSE"
-    },
-    {
-      "path": "distribution-reference/licenses/javafx/javafx.graphics/mesa3d.md",
-      "sha256": "63f4e6f75caebbccb95d903fb43e46ac7111b3624d0a34f146b276d7d9e7b152",
-      "source_url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-      "member": "javafx-sdk-21.0.1/legal/javafx.graphics/mesa3d.md"
-    }
-  ],
-  "javafx_sdk_notice_origin": {
-    "url": "https://download2.gluonhq.com/openjfx/21.0.1/openjfx-21.0.1_windows-x64_bin-sdk.zip",
-    "sha256": "01d111605367bef6025928e8cf66afb9c949036799b7b3d3d51cde63fc4c2e29",
-    "source_tag": "https://github.com/openjdk/jfx21u/tree/21.0.1-ga"
-  }
+  ]
 }

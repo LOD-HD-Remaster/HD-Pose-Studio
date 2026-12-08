@@ -224,18 +224,19 @@ public final class StudioProjectIO {
       }
     }
     final String domain = clip != null ? clip.domain : (rig.isBattleRig ? "battle" : "field");
-    final JsonObject o = correctionToJson(rig, clip, layer, weapon, "battle".equalsIgnoreCase(domain));   // field files keep their existing weapon semantics
+    final JsonObject o = correctionToJson(rig, clip, layer, weapon,
+      "battle".equalsIgnoreCase(domain) || ReplaySupport.supportsImportedDartField(rig));   // field files keep their existing weapon semantics
     o.addProperty("version", VERSION);
     o.addProperty("format", CORRECTION_FORMAT);
     o.addProperty("domain", domain);
-    if("battle".equalsIgnoreCase(domain)) {
-      o.addProperty("runtime_replay_supported", false);
-      final String calFp = clip != null && clip.calibrationFingerprint() != null ? clip.calibrationFingerprint() : rig.calibrationFingerprint;
+    if("battle".equalsIgnoreCase(domain) || ReplaySupport.supportsImportedDartField(rig)) {
+      o.addProperty("runtime_replay_supported", ReplaySupport.supportsImportedDartAny(rig));
+      final String calFp = clip != null ? clip.calibrationFingerprint() : rig.calibrationFingerprint;
       if(calFp != null && !calFp.isBlank()) {
         o.addProperty(BattleCalibrationFingerprint.KEY, calFp);
       }
     }
-    o.addProperty("character", rig.character);
+    o.addProperty("character", ReplaySupport.supportsImportedDartAny(rig) ? rig.importedNativeCharacter : rig.character);
     o.addProperty("source_sha256", rig.sourceSha);
     o.addProperty("rig_dir", rig.rigDir.toString());
     if(clip != null) {
@@ -259,6 +260,7 @@ public final class StudioProjectIO {
       if(!clip.additionId.isEmpty()) act.addProperty("addition_id", clip.additionId);
       if(!clip.drgnDir.isEmpty()) act.addProperty("drgn_dir", clip.drgnDir);
       if(!clip.keyframeFingerprint.isEmpty()) act.addProperty("keyframe_fingerprint", clip.keyframeFingerprint);
+      addFieldScope(rig, clip, act);
       o.add("activation", act);
     }
     if(weapon != null) {
@@ -275,6 +277,26 @@ public final class StudioProjectIO {
     return o;
   }
 
+  /**
+   * An imported field correction follows the animation's content, whatever slot number a cut gives it, so it names where it may apply: the field family and the forms that hold the same weapon as the one
+   * it was made on. The game still requires the exact calibration and keyframes. A game build without form scoping refuses the file instead of applying it more widely.
+   */
+  private static void addFieldScope(final StudioRig rig, final StudioClip clip, final JsonObject activation) {
+    if(!ReplaySupport.supportsImportedDartField(rig) || clip.isBattle() || clip.keyframeFingerprint.isEmpty()) {
+      return;
+    }
+    final var family = legend.game.combat.hd.FieldFamilyCatalog.dart();
+    final var authored = family.formByModel(clip.nativeModelSha);
+    if(authored == null) {
+      return;
+    }
+    final var forms = new com.google.gson.JsonArray();
+    family.formIdsWithWeapon(authored.weapon()).forEach(forms::add);
+    activation.addProperty("family", family.id());
+    activation.add("forms", forms);
+    activation.remove("actor_slot");
+  }
+
   /** Loads an exported {@code .animcorr.json} correction file into an editable {@link StudioCorrectionLayer} after verifying character, source and clip identity. */
   public static StudioCorrectionLayer loadCorrectionFile(final StudioRig rig, final StudioClip clip, final Path file) throws IOException {
     final JsonObject o = decode(Files.readAllBytes(file));
@@ -285,8 +307,21 @@ public final class StudioProjectIO {
     if(!o.has("version") || o.get("version").getAsInt() != VERSION || !o.has("format") || !CORRECTION_FORMAT.equals(o.get("format").getAsString())) {
       throw new IOException("Not an HD Pose Studio correction file: " + file.getFileName());
     }
-    if(!rig.character.equalsIgnoreCase(o.get("character").getAsString()) || !rig.sourceSha.equals(o.get("source_sha256").getAsString())) {
+    final boolean importedDart = ReplaySupport.supportsImportedDartAny(rig);
+    final String expectedImportedDomain = ReplaySupport.supportsImportedDartField(rig) ? "field" : "battle";
+    final boolean characterMatches = sameString(o, "character", rig.character)
+      || importedDart && sameString(o, "character", rig.importedNativeCharacter)
+      || !rig.imported && o.has("character") && rig.character.equalsIgnoreCase(o.get("character").getAsString());
+    if(!characterMatches || !sameString(o, "source_sha256", rig.sourceSha)) {
       throw new IOException("Correction file does not match the loaded character or source model.");
+    }
+    if(importedDart && (clip == null || ReplaySupport.correctionIdentityProblem(rig, clip) != null
+      || !sameString(o, "domain", expectedImportedDomain) || !sameString(o, BattleCalibrationFingerprint.KEY, rig.calibrationFingerprint)
+      || !sameString(o, "native_model_sha256", clip.nativeModelSha) // clip identity was already validated against the rig (a model of its field family)
+      || !sameString(o, "keyframe_fingerprint", clip.keyframeFingerprint)
+      || !o.has("keyframe_count") || o.get("keyframe_count").getAsInt() != clip.keyframeCount()
+      || !o.has("total_frames") || o.get("total_frames").getAsInt() != clip.totalFrames)) {
+      throw new IOException("Correction file needs the matching imported calibration, native model and animation.");
     }
     if(clip != null && !clip.keyframeFingerprint.isEmpty() && o.has("keyframe_fingerprint")
       && !clip.keyframeFingerprint.equals(o.get("keyframe_fingerprint").getAsString())) {
@@ -301,6 +336,11 @@ public final class StudioProjectIO {
       }
     }
     return layer;
+  }
+
+  private static boolean sameString(final JsonObject object, final String key, final String expected) {
+    final var value = object.get(key);
+    return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() && expected.equals(value.getAsString());
   }
 
   static StudioCorrectionLayer importCorrection(final StudioRig rig, final StudioClip clip, final JsonObject json, final Path file) throws IOException {
@@ -338,7 +378,8 @@ public final class StudioProjectIO {
     return parseProject(rig, decode(Files.readAllBytes(file)), file, outConstraint, outContacts);
   }
 
-  record Draft(StudioPose pose, float key) { }
+  /** {@code edited} names the channels the user changed; null in a project saved before the list existed. {@code frame} is the draft as stored. */
+  record Draft(StudioPose pose, float key, com.google.gson.JsonArray edited, JsonObject frame) { }
 
   static Draft parseDraft(final StudioRig rig, final JsonObject json, final StudioClip clip) throws IOException {
     final JsonObject frame = json.getAsJsonObject("frame_draft");
@@ -349,7 +390,13 @@ public final class StudioProjectIO {
     if(!Float.isFinite(key) || key < 0 || key > clip.keyframeCount() - 1) {
       throw new IOException("Invalid frame draft position");
     }
-    return new Draft(StudioPose.parsePoseFields(rig, frame), key);
+    final com.google.gson.JsonElement edited = frame.get("edited");
+    if(edited != null) {
+      if(!edited.isJsonArray() || !edited.getAsJsonArray().asList().stream().allMatch(e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isString())) {
+        throw new IOException("Invalid frame draft channel list");
+      }
+    }
+    return new Draft(StudioPose.parsePoseFields(rig, frame), key, edited == null ? null : edited.getAsJsonArray(), frame);
   }
 
   static LoadedProject parseProject(final StudioRig rig, final JsonObject o, final Path file, final StudioWeaponConstraint outConstraint, final StudioContacts outContacts) throws IOException {

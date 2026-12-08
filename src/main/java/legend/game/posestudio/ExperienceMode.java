@@ -70,10 +70,12 @@ public enum ExperienceMode {
 
   // ---- preference file (separate from projects and from the layout file)
 
-  /** {@code -Dposestudio.experiencePrefs=<file>} overrides the location (tests); default {@code ~/.hd-pose-studio/experience.json}. */
+  /** {@code -Dposestudio.experiencePrefs=<file>} overrides the location (tests; {@code {pid}} expands to the JVM pid); default {@code ~/.hd-pose-studio/experience.json}. */
   public static Path prefsPath() {
     final String o = System.getProperty("posestudio.experiencePrefs");
-    return o != null && !o.isBlank() ? Path.of(o) : Path.of(System.getProperty("user.home"), ".hd-pose-studio", "experience.json");
+    return o != null && !o.isBlank()
+      ? Path.of(o.replace("{pid}", String.valueOf(ProcessHandle.current().pid())))
+      : Path.of(System.getProperty("user.home"), ".hd-pose-studio", "experience.json");
   }
 
   public static ExperienceMode load() {

@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * Phase 12B: versioned, read-only profiles of the eight V3-class <b>native battle characters</b> (Albert, Lavitz, Haschel, Kongol, Meru, Rose, Shana, Miranda), loaded from the bundled resource
+ * Versioned, read-only profiles of the nine normal-form <b>native battle characters</b>, loaded from the bundled resource
  * {@code hdposestudio/native-battle-profiles-v1.json}.
  *
  * <p>A profile describes the ORIGINAL game character's battle model only: identity, native model fingerprint and file, part count, the anatomical role to native part mapping, hips part, hand
@@ -24,7 +24,7 @@ import java.util.TreeSet;
  * limits, no skin weights and no approved corrections: those belong to one imported model. The values were extracted from {@code prepare_rig_battle_bind.py} {@code CONFIG}, the battle
  * {@code battle-rig-v1/bind.json} manifests and the battle model sources; a test compares them with those files.
  *
- * <p>Nothing here is used by the game engine. Battle only: field (submap) layouts are different and are not derived from these. Dart V2 and Dragoon forms are not replacement targets.
+ * <p>These profiles describe native battle layouts. Field layouts, Dart V2 payloads and Dragoon forms are outside this table.
  */
 public final class StudioNativeProfiles {
   public static final String RESOURCE = "/hdposestudio/native-battle-profiles-v1.json";
@@ -76,7 +76,15 @@ public final class StudioNativeProfiles {
         return p;
       }
     }
-    return null;
+    return StudioNativeFieldProfiles.byId(id);
+  }
+
+  public static boolean isField(final Profile p) {
+    return p != null && StudioNativeFieldProfiles.metaOf(p.id()) != null;
+  }
+
+  public static String domain(final Profile p) {
+    return isField(p) ? "field" : "battle";
   }
 
   static List<Profile> parse(final String text) {

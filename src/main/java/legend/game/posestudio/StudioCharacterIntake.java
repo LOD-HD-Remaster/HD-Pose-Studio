@@ -37,6 +37,7 @@ public final class StudioCharacterIntake {
   public static final List<String> RUNTIME_FILES = List.of("bind.json", "mesh.trls", "native-weights.bin", "basecolor.png", "manifest.json");
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
   private static final String PUBLICATION = ".calibration-publication.json";
+  private static final long MAX_METADATA_BYTES = 16L << 20;
 
   private StudioCharacterIntake() { }
 
@@ -44,19 +45,91 @@ public final class StudioCharacterIntake {
     return workspaceRoot.resolve("pose-studio").resolve("outputs").resolve("imported-characters");
   }
 
-  /** Throws when {@code root} could be a production location. */
+  /** Throws when {@code root} is not an explicit folder, or could be or lead into a production location. */
   public static void checkOutputRoot(final Path root) throws IOException {
-    final Path n;
-    try {
-      n = root.toAbsolutePath().normalize();
-    } catch(final RuntimeException e) {
-      throw new IOException("Invalid output folder: " + e.getMessage());
+    final Path n = explicitPath(root, "output folder");
+    checkProtected(n, n);
+    // The same rule for where the existing part of the path really leads (through links and junctions).
+    Path existing = n;
+    while(existing != null && !AssetPublication.exists(existing)) {
+      existing = existing.getParent();
     }
-    for(final Path part : n) {
+    if(existing != null) {
+      checkProtected(existing.toRealPath().resolve(existing.relativize(n)), n);
+    }
+  }
+
+  private static void checkProtected(final Path inspected, final Path requested) throws IOException {
+    for(final Path part : inspected) {
       final String s = part.toString().toLowerCase(Locale.ROOT);
       if(s.equals("ai_models") || s.startsWith("severed_chains") || s.equals("engine")) {
-        throw new IOException("Imported characters are never written under production folders (" + part + "): " + n);
+        throw new IOException("Imported characters are never written under production folders (" + part + "): " + requested);
       }
+    }
+  }
+
+  /** The absolute, normalized form of a path the caller actually named: not null, empty, blank or just the current directory. */
+  private static Path explicitPath(final Path path, final String what) throws IOException {
+    if(path == null || path.toString().isBlank() || path.toString().equals(".")) {
+      throw new IOException("Invalid " + what + ": a folder must be named.");
+    }
+    try {
+      return path.toAbsolutePath().normalize();
+    } catch(final RuntimeException e) {
+      throw new IOException("Invalid " + what + ": " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * An intake folder as it may be read or written: named explicitly and not itself a link or junction. (Folders above it may be redirected; writing is checked against where they lead.)
+   * Returns its real path, below which nothing may be redirected.
+   */
+  private static Path intakeFolder(final Path dir) throws IOException {
+    final Path n = explicitPath(dir, "intake folder");
+    if(n.getParent() == null || !Files.isDirectory(n)) {
+      throw new IOException("Not an imported-character intake folder: " + dir);
+    }
+    final Path real = n.toRealPath();
+    if(!real.equals(n.getParent().toRealPath().resolve(n.getFileName()))) {
+      throw new IOException("The intake folder is a link or junction, which is not followed: " + dir);
+    }
+    return real;
+  }
+
+  /** A single file or folder name recorded in intake metadata: nothing that could point anywhere else. */
+  private static String plainName(final String name, final String what) throws IOException {
+    if(name == null || name.isBlank() || name.equals(".") || name.equals("..") || name.endsWith(".") || name.endsWith(" ")
+      || name.chars().anyMatch(c -> c < 0x20 || "/\\:*?\"<>|".indexOf(c) >= 0)) {
+      throw new IOException("The intake records an invalid " + what + ".");
+    }
+    return name;
+  }
+
+  /** A regular file inside the intake, reached without any link or junction. */
+  private static Path contained(final Path realIntake, final String... names) throws IOException {
+    Path path = realIntake;
+    for(final String name : names) {
+      path = path.resolve(name);
+    }
+    if(!AssetPublication.exists(path)) {
+      throw new IOException("Missing from the intake: " + String.join("/", names));
+    }
+    AssetPublication.requirePlain(path);
+    if(!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException("Not a regular file in the intake: " + String.join("/", names));
+    }
+    return path;
+  }
+
+  private static JsonObject metadata(final Path realIntake, final String name) throws IOException {
+    final Path file = contained(realIntake, name);
+    if(Files.size(file) > MAX_METADATA_BYTES) {
+      throw new IOException("Intake metadata is too large: " + name);
+    }
+    try {
+      return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+    } catch(final RuntimeException e) {
+      throw new IOException("Unreadable intake metadata: " + name, e);
     }
   }
 
@@ -108,6 +181,7 @@ public final class StudioCharacterIntake {
     public boolean calibrated;
     public String calibrationVersion = "";
     public boolean strayCleanup;
+    public boolean normalizeWeights;
 
     public Path sourceCopy() {
       return this.dir.resolve("source").resolve(this.sourceFileName);
@@ -136,7 +210,10 @@ public final class StudioCharacterIntake {
       throw new IOException(why);
     }
     checkOutputRoot(root);
+    plainName(read.model.fileName, "source file name");
     Files.createDirectories(root);
+    // the folder may have been redirected while it was being created
+    checkOutputRoot(root);
     final StudioCharacterGlb.Model m = read.model;
     final String id = uniqueId(root, m.fileName);
     final Path target = root.resolve(id);
@@ -224,7 +301,7 @@ public final class StudioCharacterIntake {
     np.addProperty("char_id", profile.charId());
     np.addProperty("native_sha256", profile.nativeSha256());
     np.addProperty("native_fingerprint", profile.nativeFingerprint());
-    np.addProperty("scope", "battle");
+    np.addProperty("scope", StudioNativeProfiles.domain(profile));
     imp.add("native_profile", np);
     write(dir.resolve(IMPORT_JSON), imp);
 
@@ -341,9 +418,36 @@ public final class StudioCharacterIntake {
 
   // ---- Phase 12B.1: Studio-only calibrated rig -------------------------------------------------------------------------------------------------------------------
 
-  /** Where the calibrated rig lives: {@code <intake>/calibrated/battle/rig} (the path says "battle", which is what makes the Studio treat it as a battle rig). */
+  static String calibrationDomainDir(final String profileId) {
+    final var p = StudioNativeProfiles.byId(profileId);
+    return p != null && StudioNativeProfiles.isField(p) ? "field" : "battle";
+  }
+
+  /** Where the calibrated rig lives: {@code <intake>/calibrated/<battle|field>/rig}. */
   public static Path calibratedRigDir(final Path intakeDir) {
-    return intakeDir.resolve("calibrated").resolve("battle").resolve("rig");
+    final Path cal = intakeDir.resolve("calibrated");
+    final Path impFile = intakeDir.resolve(IMPORT_JSON);
+    if(Files.isRegularFile(impFile)) {
+      try {
+        final JsonObject imp = JsonParser.parseString(Files.readString(impFile, StandardCharsets.UTF_8)).getAsJsonObject();
+        final JsonObject np = imp.getAsJsonObject("native_profile");
+        if(np != null) {
+          if(np.has("scope") && "field".equals(np.get("scope").getAsString())) {
+            return cal.resolve("field").resolve("rig");
+          }
+          if(np.has("id") && "field".equals(calibrationDomainDir(np.get("id").getAsString()))) {
+            return cal.resolve("field").resolve("rig");
+          }
+        }
+      } catch(final IOException | RuntimeException ignored) {
+        // fall through to filesystem check
+      }
+    }
+    final Path fieldRig = cal.resolve("field").resolve("rig");
+    if(Files.isRegularFile(fieldRig.resolve("bind.json"))) {
+      return fieldRig;
+    }
+    return cal.resolve("battle").resolve("rig");
   }
 
   public record Calibrated(Intake intake, StudioCharacterCalibration.Result calibration, StudioCharacterGlb.Model model, StudioCharacterMapper.Mapping mapping) { }
@@ -364,12 +468,32 @@ public final class StudioCharacterIntake {
 
   static Calibrated calibrate(final Path dir, final Path gameFiles, final boolean strayCleanup, final StudioCharacterCalibration.RepairMode repair,
                               final boolean confirmOverwrite, final String confirmedRevision) throws IOException {
-    return withCalibration(dir, target -> calibrateLocked(target, gameFiles, strayCleanup, repair, confirmOverwrite, confirmedRevision));
+    return calibrate(dir, gameFiles, new StudioCharacterCalibration.Options(strayCleanup, repair), confirmOverwrite, confirmedRevision);
   }
 
-  private static Calibrated calibrateLocked(final Path calRoot, final Path gameFiles, final boolean strayCleanup, final StudioCharacterCalibration.RepairMode repair,
-                                           final boolean confirmOverwrite, final String confirmedRevision) throws IOException {
+  static Calibrated calibrate(final Path dir, final Path gameFiles, final StudioCharacterCalibration.Options options,
+                              final boolean confirmOverwrite, final String confirmedRevision) throws IOException {
+    return calibrate(dir, gameFiles, options, confirmOverwrite, confirmedRevision, null);
+  }
+
+  static Calibrated calibrate(final Path dir, final Path gameFiles, final StudioCharacterCalibration.Options options,
+                              final boolean confirmOverwrite, final String confirmedRevision, final Intake predecessor) throws IOException {
+    return withCalibration(dir, target -> calibrateLocked(target, gameFiles, options, confirmOverwrite, confirmedRevision, predecessor, null));
+  }
+
+  /** The calibration transaction for an already previewed skin; see {@link StudioSkinPromotion}. */
+  static Calibrated publishSkin(final Path dir, final Path gameFiles, final StudioCharacterCalibration.Options options, final StudioSkinPromotion promotion) throws IOException {
+    return withCalibration(dir, target -> calibrateLocked(target, gameFiles, options, true, null, null, promotion));
+  }
+
+  private static Calibrated calibrateLocked(final Path calRoot, final Path gameFiles, final StudioCharacterCalibration.Options options,
+                                           final boolean confirmOverwrite, final String confirmedRevision, final Intake predecessor,
+                                           final StudioSkinPromotion promotion) throws IOException {
     final Intake in = open(calRoot.getParent());
+    if(predecessor != null && (!in.dir.getParent().equals(predecessor.dir.getParent()) || in.dir.equals(predecessor.dir)
+      || !in.profileId.equals(predecessor.profileId) || in.sourceSha256.equals(predecessor.sourceSha256))) {
+      throw new IOException("The revised intake needs a different source and the same target as its predecessor.");
+    }
     final String revision = AssetPublication.revision(calRoot);
     if(confirmedRevision != null && !confirmedRevision.equals(calibrationRevision(calRoot, revision))) {
       throw new IOException("The calibration changed while replacement was being confirmed. Open it again before recalibrating.");
@@ -391,13 +515,19 @@ public final class StudioCharacterIntake {
       throw new IOException("The original character " + in.profileId + " is not a supported calibration target.");
     }
     final StudioNativeReference ref = StudioNativeReference.load(profile, gameFiles);
-    final StudioCharacterCalibration.Result cal = StudioCharacterCalibration.calibrate(read.model, mapping, profile, ref, new StudioCharacterCalibration.Options(strayCleanup, repair));
+    final StudioCharacterCalibration.RepairRecord recorded = promotion == null ? null : promotion.verify(calRoot, options);
+    final StudioCharacterCalibration.Result cal = StudioCharacterCalibration.calibrate(read.model, mapping, profile, ref, options, null, null, recorded);
     if(!cal.ok()) {
       throw new IOException("Calibration is not possible: " + cal.issues.stream().filter(StudioCharacterCalibration.Issue::blocker).findFirst().map(StudioCharacterCalibration.Issue::message).orElse("unknown reason"));
     }
+    if(promotion != null) {
+      promotion.requirePreviewed(options.repair(), cal);
+    }
+    final String domainDir = StudioNativeProfiles.domain(profile);
     AssetPublication.publish(calRoot, revision, tmp -> {
-      StudioCharacterCalibration.generateRig(tmp.resolve("battle").resolve("rig"), read.model, cal, in.id, profile.id());
-      Files.createDirectories(tmp.resolve("battle").resolve("clips"));
+      StudioCharacterCalibration.generateRig(tmp.resolve(domainDir).resolve("rig"), read.model, cal, in.id, profile.id());
+      Files.createDirectories(tmp.resolve(domainDir).resolve("clips"));
+      StudioClipCarryOver.carry(calRoot.resolve(domainDir), tmp.resolve(domainDir), profile, gameFiles, in.id);
       final JsonObject summary = new JsonObject();
       summary.addProperty("calibration_version", StudioCharacterCalibration.VERSION);
       summary.addProperty("native_profile", profile.identity());
@@ -424,7 +554,11 @@ public final class StudioCharacterIntake {
       summary.addProperty("torn_longest", tear.longest());
       summary.addProperty("keys_measured", tear.keys());
       cal.tornEdges = tear.tornEdges();
-      summary.addProperty("repair_mode", repair.name());
+      summary.addProperty("repair_mode", options.repair().name());
+      if(options.normalizeWeights()) {
+        summary.addProperty("normalize_weights", true);
+        summary.addProperty("normalized_vertices", cal.normalizedVertices);
+      }
       summary.addProperty("repair_applied", cal.repairApplied);
       summary.addProperty("repair_reason", cal.repairReason);
       if(cal.tearBefore != null) {
@@ -432,21 +566,35 @@ public final class StudioCharacterIntake {
         summary.addProperty("worst_key_after_repair", cal.tearAfter.worstKeyEdges());
       }
       summary.addProperty("repair_edited_vertices", cal.repairEdits.size());
+      summary.addProperty("repair_method", cal.repairMethod);
+      summary.addProperty("shared_position_groups", cal.seamSharedGroups);
+      summary.addProperty("shared_position_groups_diverging_skin", cal.seamDivergingGroups);
+      if(cal.seamBefore != null) {
+        summary.add("seams_before_repair", StudioCharacterCalibration.seamJson(cal.seamBefore));
+        summary.add("seams_after_repair", StudioCharacterCalibration.seamJson(cal.seamAfter));
+      }
       write(tmp.resolve("calibration.json"), summary);
-      prepareCalibrationMetadata(tmp, in, cal);
+      prepareCalibrationMetadata(tmp, in, profile, cal, options.normalizeWeights(), predecessor);
+      if(promotion != null) {
+        promotion.check();
+      }
     }, StudioCharacterIntake::validateStagedCalibration, StudioCharacterIntake::finishCalibration);
     return new Calibrated(open(in.dir), cal, read.model, mapping);
   }
 
-  private static void prepareCalibrationMetadata(final Path stage, final Intake in, final StudioCharacterCalibration.Result cal) throws IOException {
+  private static void prepareCalibrationMetadata(final Path stage, final Intake in, final StudioNativeProfiles.Profile nativeProfile,
+                                                 final StudioCharacterCalibration.Result cal, final boolean normalizeWeights, final Intake predecessor) throws IOException {
     final AuthoringFile.Read importFile = AuthoringFile.read(in.dir.resolve(IMPORT_JSON));
     final AuthoringFile.Read profileFile = AuthoringFile.read(in.dir.resolve(StudioCharacterProfile.FILE));
     final JsonObject imp = JsonParser.parseString(new String(importFile.bytes(), StandardCharsets.UTF_8)).getAsJsonObject();
     final JsonObject mark = new JsonObject();
     mark.addProperty("calibration_version", StudioCharacterCalibration.VERSION);
-    mark.addProperty("rig_dir", "calibrated/battle/rig");
+    mark.addProperty("rig_dir", "calibrated/" + StudioNativeProfiles.domain(nativeProfile) + "/rig");
     mark.addProperty("stray_cleanup", cal.strayCleanupApplied);
     mark.addProperty("torn_skin_repair", cal.repairApplied);
+    if(normalizeWeights) {
+      mark.addProperty("normalize_weights", true);
+    }
     mark.addProperty("scale", cal.scale);
     imp.add("calibrated", mark);
     imp.addProperty("animation_calibrated", true);
@@ -455,11 +603,19 @@ public final class StudioCharacterIntake {
     pending.addProperty("import_revision", importFile.revision());
     pending.addProperty("profile_revision", profileFile.revision());
     pending.add("import", imp);
-    pending.add("profile", StudioCharacterProfile.prepareRecord(in, stage, "calibrated").toJson());
+    final var profile = StudioCharacterProfile.prepareRecord(in, stage, "calibrated");
+    if(predecessor != null) {
+      final var previous = StudioCharacterProfile.read(predecessor.dir);
+      profile.predecessor = predecessor.id;
+      profile.series = previous != null ? previous.series : slug(predecessor.sourceFileName);
+      profile.iteration = StudioCharacterProfile.nextIteration(in.dir.getParent(), profile.series, in.id);
+    }
+    pending.add("profile", profile.toJson());
     write(stage.resolve(PUBLICATION), pending);
   }
 
   static <T> T withCalibration(final Path intake, final AssetPublication.Locked<T> action) throws IOException {
+    intakeFolder(intake);
     if(!isIntakeDir(intake)) {
       throw new IOException("Not an imported-character intake folder: " + intake);
     }
@@ -490,25 +646,45 @@ public final class StudioCharacterIntake {
   }
 
   private static void validateStagedCalibration(final Path root) throws IOException {
+    final String expectedDomain = calibrationDomainForRoot(root);
     try(var entries = Files.list(root)) {
       final var members = entries.map(path -> path.getFileName().toString()).collect(java.util.stream.Collectors.toSet());
-      if(!members.equals(java.util.Set.of("battle", "calibration.json", PUBLICATION))) {
+      if(!members.equals(java.util.Set.of(expectedDomain, "calibration.json", PUBLICATION))) {
         throw new IOException("Incomplete staged calibration: " + root);
       }
     }
     validateCalibration(root);
   }
 
+  private static String calibrationDomainForRoot(final Path root) throws IOException {
+    if(AssetPublication.exists(root.resolve("field"))) {
+      return "field";
+    }
+    if(AssetPublication.exists(root.resolve("battle"))) {
+      return "battle";
+    }
+    final Path parent = root.getParent();
+    if(parent != null && Files.isRegularFile(parent.resolve(IMPORT_JSON))) {
+      final JsonObject imp = readObject(parent.resolve(IMPORT_JSON));
+      final JsonObject np = imp.getAsJsonObject("native_profile");
+      if(np != null && np.has("id")) {
+        return calibrationDomainDir(np.get("id").getAsString());
+      }
+    }
+    return "battle";
+  }
+
   private static void validateCalibration(final Path root) throws IOException {
     try {
-      final Path battle = root.resolve("battle");
-      AssetPublication.requirePlain(battle);
-      final Path clips = battle.resolve("clips");
+      final String domainDir = calibrationDomainForRoot(root);
+      final Path domainPath = root.resolve(domainDir);
+      AssetPublication.requirePlain(domainPath);
+      final Path clips = domainPath.resolve("clips");
       AssetPublication.requirePlain(clips);
       if(!Files.isDirectory(clips)) {
         throw new IOException("Missing calibration clips directory: " + clips);
       }
-      final Path rig = battle.resolve("rig");
+      final Path rig = domainPath.resolve("rig");
       StudioCharacterCalibration.validateRig(rig);
       final JsonObject manifest = readObject(rig.resolve("manifest.json"));
       final JsonObject summary = readObject(root.resolve("calibration.json"));
@@ -589,6 +765,7 @@ public final class StudioCharacterIntake {
 
   /** Opens a saved intake and verifies that the stored GLB still has the recorded hash. */
   public static Intake open(final Path dir) throws IOException {
+    intakeFolder(dir);
     final Path calibration = dir.toAbsolutePath().normalize().resolve("calibrated");
     if(AssetPublication.exists(AssetPublication.previous(calibration)) || AssetPublication.exists(calibration.resolve(PUBLICATION))) {
       return withCalibration(dir, target -> openPublished(target.getParent()));
@@ -597,10 +774,19 @@ public final class StudioCharacterIntake {
   }
 
   private static Intake openPublished(final Path dir) throws IOException {
-    if(!isIntakeDir(dir)) {
+    final Path real = intakeFolder(dir);
+    if(!isIntakeDir(real)) {
       throw new IOException("Not an imported-character intake folder: " + dir);
     }
-    final JsonObject imp = JsonParser.parseString(Files.readString(dir.resolve(IMPORT_JSON), StandardCharsets.UTF_8)).getAsJsonObject();
+    try {
+      return readIntake(dir, real);
+    } catch(final RuntimeException e) {
+      throw new IOException("The intake's metadata is incomplete or malformed: " + dir, e);
+    }
+  }
+
+  private static Intake readIntake(final Path dir, final Path real) throws IOException {
+    final JsonObject imp = metadata(real, IMPORT_JSON);
     if(imp.get("version").getAsInt() != VERSION) {
       throw new IOException("This intake was written by a newer version (" + imp.get("version").getAsInt() + ").");
     }
@@ -617,17 +803,16 @@ public final class StudioCharacterIntake {
     in.sourceBytes = src.get("bytes").getAsLong();
     in.profileId = imp.getAsJsonObject("native_profile").get("id").getAsString();
     in.profileIdentity = imp.getAsJsonObject("native_profile").get("identity").getAsString();
-    if(in.sourceFileName.contains("/") || in.sourceFileName.contains("\\") || in.sourceFileName.equals("..")) {
-      throw new IOException("The intake records an invalid source file name.");
-    }
-    final Path copy = in.sourceCopy();
-    if(!Files.isRegularFile(copy)) {
+    plainName(in.id, "asset id");
+    plainName(in.sourceFileName, "source file name");
+    if(!AssetPublication.exists(real.resolve("source").resolve(in.sourceFileName))) {
       throw new IOException("The stored GLB is missing from " + dir);
     }
-    if(!StudioCharacterGlb.sha256(Files.readAllBytes(copy)).equals(in.sourceSha256)) {
+    final Path copy = contained(real, "source", in.sourceFileName);
+    if(Files.size(copy) != in.sourceBytes || !StudioCharacterGlb.sha256(Files.readAllBytes(copy)).equals(in.sourceSha256)) {
       throw new IOException("The stored GLB no longer matches its recorded SHA-256; the intake is damaged or was changed.");
     }
-    final JsonObject map = JsonParser.parseString(Files.readString(dir.resolve(MAPPING_JSON), StandardCharsets.UTF_8)).getAsJsonObject();
+    final JsonObject map = metadata(real, MAPPING_JSON);
     in.poseClass = map.getAsJsonObject("rest_pose").get("pose_class").getAsString();
     for(final JsonElement e : map.getAsJsonArray("joints")) {
       final JsonObject o = e.getAsJsonObject();
@@ -646,8 +831,9 @@ public final class StudioCharacterIntake {
       in.calibrated = Files.isRegularFile(calibratedRigDir(dir).resolve("bind.json"));
       in.calibrationVersion = cal.has("calibration_version") ? cal.get("calibration_version").getAsString() : "";
       in.strayCleanup = cal.has("stray_cleanup") && cal.get("stray_cleanup").getAsBoolean();
+      in.normalizeWeights = cal.has("normalize_weights") && cal.get("normalize_weights").getAsBoolean();
     }
-    final JsonObject val = JsonParser.parseString(Files.readString(dir.resolve(VALIDATION_JSON), StandardCharsets.UTF_8)).getAsJsonObject();
+    final JsonObject val = metadata(real, VALIDATION_JSON);
     in.issueCount = val.getAsJsonArray("issues").size();
     for(final JsonElement e : val.getAsJsonArray("issues")) {
       if("ERROR".equals(e.getAsJsonObject().get("severity").getAsString())) {

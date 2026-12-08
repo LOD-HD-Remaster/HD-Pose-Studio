@@ -32,7 +32,7 @@ public final class StudioDiagnosticsStore {
     final Path battle = rd.getParent();
     final Path calibrated = battle == null ? null : battle.getParent();
     final Path intake = calibrated == null ? null : calibrated.getParent();
-    if(intake == null || !rd.getFileName().toString().equals("rig") || !battle.getFileName().toString().equals("battle") || !calibrated.getFileName().toString().equals("calibrated")
+    if(intake == null || !rd.getFileName().toString().equals("rig") || !(battle.getFileName().toString().equals("battle") || battle.getFileName().toString().equals("field")) || !calibrated.getFileName().toString().equals("calibrated")
       || !StudioCharacterIntake.isIntakeDir(intake)) {
       return null;
     }

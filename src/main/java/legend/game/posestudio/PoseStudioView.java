@@ -18,6 +18,7 @@ import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.CheckMenuItem;
@@ -107,6 +108,8 @@ public final class PoseStudioView {
   private final MeshView meshView;
   private Matrix3f[] rot;
   private Vector3f[] pos;
+  /** Joint positions as drawn, for the skeleton markers only: {@link #pos} except while a held draft is inspected. */
+  private Vector3f[] markerPos;
 
   // scene
   private final SubScene sub;
@@ -152,9 +155,23 @@ public final class PoseStudioView {
   private boolean suppress;
   private long lastEditNanos;
   private record EditorSnapshot(StudioPose pose, StudioCorrectionLayer layer, StudioWeaponConstraint constraint, StudioContacts contacts,
-                                boolean frameEdited, float playhead, com.google.gson.JsonObject retainedDraft) { }
+                                boolean frameEdited, float playhead, com.google.gson.JsonObject retainedDraft,
+                                Basis basis, java.util.BitSet touched, PreviewMode previewMode) { }
   private final Deque<EditorSnapshot> undo = new ArrayDeque<>();
   private final Deque<EditorSnapshot> redo = new ArrayDeque<>();
+  /** The undo point of an edit not yet accepted, and the redo steps it displaced, so a refused edit leaves no trace. */
+  private EditorSnapshot pendingGesture;
+  private java.util.List<EditorSnapshot> pendingRedo = java.util.List.of();
+
+  /**
+   * What the preview showed at the playhead before any edit or draft, and the channels where that is a partly blended
+   * correction (not editable there). Channels are those of {@link StudioKeyCompose}.
+   */
+  private record Basis(float playhead, StudioPose shown, java.util.BitSet locked) { }
+  private Basis basis;
+  /** The channels the user has edited at the playhead since it was last redrawn. */
+  private java.util.BitSet touched = new java.util.BitSet();
+  private boolean editRefused;
 
   // ring drag
   private int dragAxis = -1;
@@ -183,6 +200,16 @@ public final class PoseStudioView {
   private final java.util.Map<String, javafx.scene.Node> modeNodes = new java.util.LinkedHashMap<>();
   private final ComboBox<ExperienceMode> modeBox = new ComboBox<>();
   private final ToggleButton btnTimelineMore = new ToggleButton("More timeline options");
+  private final ToggleButton btnTimelineBlend = new ToggleButton("Blending");
+  /** The tallest the timeline gets on its own; dragging the divider overrides it. */
+  private static final double TIMELINE_AUTO_MAX = 214;
+  /** Playback, file and correction rows: always visible, also when the timeline is collapsed. */
+  private VBox timelinePrimary;
+  private boolean timelineAuto = true;
+  private double autoTimelinePosition = -1;
+  private static final double NARROW_WIDTH = 960;
+  private boolean leftAutoCollapsed;
+  private boolean leftChosenByUser;
   private final Label guideLabel = new Label("");
   private final Label ikTargetLabel = new Label("IK Target (cm):");
   private final VBox inspectorBox = new VBox(4);
@@ -214,8 +241,12 @@ public final class PoseStudioView {
     public void handle(final long now) {
       PoseStudioView.this.tickPlayback(now);
       PoseStudioView.this.flush();
+      PoseStudioView.this.pollGameStatus(now);
     }
   };
+  private long lastGameStatusCheck;
+  /** Status messages of this window, newest first, so a long or replaced one can still be read. */
+  private final java.util.ArrayDeque<String> recentMessages = new java.util.ArrayDeque<>();
   private final java.util.Set<javafx.scene.control.Dialog<?>> importDialogs = new java.util.HashSet<>();
   private final Slider[] sliders = new Slider[3];
   private final Spinner<Double>[] spinners = new Spinner[3];
@@ -236,6 +267,7 @@ public final class PoseStudioView {
   // Phase 10: environmental contacts (editor only)
   private final StudioContacts contacts = new StudioContacts();
   private boolean contactBusy;
+  private boolean contactAction;
   private final VBox contactBox = new VBox(6);
   private final Label contactTitle = new Label("Plant a foot or anchor a hand");
   private final Label contactIntro = new Label();
@@ -299,6 +331,7 @@ public final class PoseStudioView {
   private final SplitPane horizontalSplit = new SplitPane();
   private final SplitPane verticalSplit = new SplitPane();
   private final TabPane inspectorTabs = new TabPane();
+  private MenuBar menuBar;
   private VBox leftPane;
   private VBox timelineWrapper;
   private VBox timelineBody;
@@ -360,6 +393,8 @@ public final class PoseStudioView {
   private boolean samplingClip;
   private boolean unsavedFrameEdits;
   private com.google.gson.JsonObject retainedDraft;
+  /** The pose as last shown or recorded: a redraw request that leaves it unchanged is not an edit. */
+  private StudioPose shownPose;
   private boolean syncingBlendControls;
   private PreviewMode previewMode = PreviewMode.BLENDED;
   private long lastPlaybackNanos;
@@ -387,7 +422,9 @@ public final class PoseStudioView {
   enum DraftConflictChoice { RETURN_TO_DRAFT, DISCARD_AND_EDIT, CANCEL }
   private java.util.function.Supplier<DraftConflictChoice> draftConflictAnswerForTest;
   private final Button btnLoadAnim = new Button("Load Animation...");
-  private final Button btnSaveAnim = new Button("Save Project");
+  private final Button btnSaveAnim = new Button("Save");
+  private final MenuItem menuSave = new MenuItem("Save (Ctrl+S)");
+  private final MenuItem menuSaveAs = new MenuItem("Save As... (Ctrl+Shift+S)");
   private final Button btnLoadProject = new Button("Load Project...");
   private final Button btnExportCorr = new Button("Export Correction");
   private final Button btnSaveAs = new Button("Save As...");
@@ -721,6 +758,9 @@ public final class PoseStudioView {
     if(this.diagnosticsPanel != null) {
       this.diagnosticsPanel.dispose();
     }
+    if(this.importedPanel != null) {
+      this.importedPanel.dispose();
+    }
     for(final var dialog : java.util.List.copyOf(this.importDialogs)) {
       dialog.close();
     }
@@ -811,6 +851,11 @@ public final class PoseStudioView {
 
   boolean importConfirmDiscard(final String what) {
     return this.confirmDiscardUnsaved(what);
+  }
+
+  /** The open document as it is now; compare with equals to detect edits made while background work ran. */
+  Object authoringStamp() {
+    return this.authoringState();
   }
 
   /** Phase 12B.1: opens a calibrated imported character (rig folder, optional first animation) in this window. */
@@ -974,7 +1019,7 @@ public final class PoseStudioView {
 
   private void refreshDocumentTitle() {
     final String filename = this.currentProjectFile == null ? "Untitled" : this.currentProjectFile.getFileName().toString();
-    final boolean battle = this.clip == null ? this.rig.isBattleRig || this.rig.imported : this.clip.isBattle();
+    final boolean battle = this.clip == null ? this.rig.isBattleRig : this.clip.isBattle();
     final String character = this.rig.character.isEmpty() ? "" : Character.toUpperCase(this.rig.character.charAt(0)) + this.rig.character.substring(1);
     this.documentTitle.set("HD Pose Studio — " + filename + (this.hasUnsavedChanges() ? " *" : "")
       + " [" + character + " · " + (battle ? "Battle" : "Field") + (this.rig.imported ? " · Imported" : "") + "]");
@@ -997,14 +1042,175 @@ public final class PoseStudioView {
     return new AuthoringState(production, revision, content);
   }
 
+  private static Path autoKeyPreferenceFile() {
+    return ExperienceMode.prefsPath().toAbsolutePath().resolveSibling("auto-key.txt");
+  }
+
+  /** On unless the user has turned it off. */
+  static boolean autoKeyPreference() {
+    try {
+      return !"off".equals(Files.readString(autoKeyPreferenceFile()).strip());
+    } catch(final IOException e) {
+      return true;
+    }
+  }
+
+  private static void saveAutoKeyPreference(final boolean on) {
+    try {
+      final Path file = autoKeyPreferenceFile();
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, on ? "on" : "off");
+    } catch(final IOException e) {
+      // the choice still applies to this session
+    }
+  }
+
+  private static String autoKeyStyle(final boolean on) {
+    return on ? "-fx-text-fill: #ffd166; -fx-font-weight: bold;" : "-fx-text-fill: #c8d1dc;";
+  }
+
+  /**
+   * Marks a draft from an older version that cannot be read safely ({@link StudioKeyCompose#legacyEdits}). It stays
+   * exactly as stored, can be looked at or discarded, and never becomes a correction. The mark travels with the draft, so
+   * saving, reopening, undo and later changes to the keys cannot turn it into a trusted draft.
+   *
+   * <p>Isolation: its values never enter {@link #pose}. Only {@link #drawnPose()} reads them, for the 3D view and the
+   * number boxes. Everything that keys, solves, captures or writes works from {@link #pose}.
+   */
+  private static final String UNVERIFIED_DRAFT = "unverified_legacy";
+  private static final String UNVERIFIED_DRAFT_MESSAGE = "This unsaved draft was saved by an older version and may hold partly blended values, so it cannot be added as a correction. "
+    + "Your stored corrections are unchanged. To continue: press Discard draft, switch Preview to Full Strength and make the change again. Use Save As first to keep a copy of the draft.";
+
+  private static final String UNVERIFIED_POSE_FILE_MESSAGE = "No pose file was written: this frame shows an older view-only draft. "
+    + "Move to another frame, or press Discard draft, then save the pose.";
+
+  private static boolean unverified(final com.google.gson.JsonObject draft) {
+    return draft != null && draft.has(UNVERIFIED_DRAFT);
+  }
+
+  private boolean unverifiedDraftHere() {
+    return unverified(this.retainedDraft) && this.retainedDraftAtPlayhead();
+  }
+
+  /** What the viewport and number boxes show: {@link #pose}, or a held older draft painted over it for inspection. */
+  private StudioPose drawnPose() {
+    return this.playing || this.previewMode == PreviewMode.NATIVE || !this.unverifiedDraftHere()
+      ? this.pose : StudioPose.parsePoseFields(this.rig, this.retainedDraft);
+  }
+
+  StudioPose drawnPoseForTest() {
+    return this.drawnPose().copy();
+  }
+
+  float[] meshPointsForTest() {
+    this.flush();
+    return this.meshPoints.clone();
+  }
+
+  private void restoreProjectDraft(final StudioProjectIO.Draft draft) {
+    java.util.BitSet legacy = null;
+    if(draft.edited() == null && !unverified(draft.frame())) {
+      final float at = this.playheadKeyPos;
+      final StudioPose nativePose = new StudioPose(this.rig.jointCount);
+      this.clip.sample(at, nativePose);
+      final StudioPose plain = new StudioPose(this.rig.jointCount);
+      this.evaluatePreview(PreviewMode.BLENDED, at, nativePose, plain, 0f);
+      final StudioPose full = new StudioPose(this.rig.jointCount);
+      this.evaluatePreview(PreviewMode.CORRECTED, at, nativePose, full, 1f);
+      final StudioPose fullBlended = new StudioPose(this.rig.jointCount);
+      this.evaluatePreview(PreviewMode.BLENDED, at, nativePose, fullBlended, 1f);
+      legacy = StudioKeyCompose.legacyEdits(draft.pose(), nativePose, plain, full, fullBlended, StudioKeyCompose.around(this.correctionLayer, at));
+    }
+    if(unverified(draft.frame()) || draft.edited() == null && legacy == null) {
+      final com.google.gson.JsonObject kept = draft.frame().deepCopy();
+      kept.addProperty(UNVERIFIED_DRAFT, true);
+      this.retainedDraft = kept;
+      this.applyPlayheadPose();
+    } else {
+      this.showFrameDraft(draft.pose(), draft.edited() != null ? draft.edited() : StudioKeyCompose.names(this.rig, legacy));
+    }
+  }
+
   private com.google.gson.JsonObject frameDraft() {
-    if(!this.unsavedFrameEdits) {
+    if(!this.unsavedFrameEdits || unverified(this.retainedDraft)) {
       return this.retainedDraft;
     }
     final var draft = new com.google.gson.JsonObject();
     draft.addProperty("key_pos", this.playheadKeyPos);
-    this.pose.writePoseFields(this.rig, draft);
+    if(this.clip == null) {
+      this.pose.writePoseFields(this.rig, draft);
+      return draft;
+    }
+    // The correction at full strength with only the edited channels on top, so the draft is the same whatever the preview blends.
+    final java.util.BitSet edited = this.editedChannels();
+    final StudioPose nativePose = new StudioPose(this.rig.jointCount);
+    this.clip.sample(this.playheadKeyPos, nativePose);
+    final StudioPose out = new StudioPose(this.rig.jointCount);
+    this.evaluatePreview(PreviewMode.CORRECTED, this.playheadKeyPos, nativePose, out, 1f);
+    StudioKeyCompose.copy(edited, this.pose, out);
+    out.writePoseFields(this.rig, draft);
+    draft.add("edited", StudioKeyCompose.names(this.rig, edited));
     return draft;
+  }
+
+  /** Field corrections store the root as a displacement from the native hips, as the game replays it. */
+  private boolean fieldRoot() {
+    return this.clip != null && !this.clip.isBattle() && this.rig.bindVersion == 3;
+  }
+
+  private void evaluatePreview(final PreviewMode mode, final float keyPos, final StudioPose nativePose, final StudioPose out, final float weight) {
+    final String hand = this.weapon != null ? this.weapon.handJoint : "RightHand";
+    if(mode == PreviewMode.NATIVE) {
+      out.set(nativePose);
+    } else if(mode == PreviewMode.BLENDED && this.clip.isBattle() && ReplaySupport.of(this.rig, this.clip, this.weapon).root() && (this.weapon == null || !this.weapon.imported)) {
+      this.correctionLayer.evaluateBattle(keyPos, this.clip, nativePose, out, weight, this.rig, this.weapon);
+    } else if(this.fieldRoot()) {
+      this.correctionLayer.evaluateField(keyPos, nativePose, out, weight, this.rig, hand);
+    } else {
+      this.correctionLayer.evaluate(keyPos, nativePose, out, weight, this.rig, hand);
+    }
+  }
+
+  private Basis basis() {
+    if(this.basis == null || this.basis.playhead() != this.playheadKeyPos) {
+      final float at = this.playheadKeyPos;
+      final StudioPose nativePose = new StudioPose(this.rig.jointCount);
+      this.clip.sample(at, nativePose);
+      final float weight = this.previewMode == PreviewMode.BLENDED ? this.correctionLayer.blendWeightAt(at) : 1f;
+      final StudioPose shown = new StudioPose(this.rig.jointCount);
+      this.evaluatePreview(this.previewMode, at, nativePose, shown, weight);
+      java.util.BitSet locked = new java.util.BitSet();
+      final boolean partly = this.previewMode == PreviewMode.NATIVE || this.previewMode == PreviewMode.BLENDED && weight < 1f - 1e-4f;
+      if(partly && !this.correctionLayer.keyframes.isEmpty()) {
+        final StudioPose full = new StudioPose(this.rig.jointCount);
+        this.evaluatePreview(this.previewMode == PreviewMode.NATIVE ? PreviewMode.CORRECTED : PreviewMode.BLENDED, at, nativePose, full, 1f);
+        locked = StudioKeyCompose.differing(shown, full);
+      }
+      locked.andNot(this.touched);
+      this.basis = new Basis(at, shown, locked);
+    }
+    return this.basis;
+  }
+
+  /** What a key or draft takes from the screen: the user's edits, and what held contacts solved on channels shown at full strength. */
+  private java.util.BitSet editedChannels() {
+    final Basis b = this.basis();
+    final java.util.BitSet out = StudioKeyCompose.differing(this.pose, b.shown());
+    out.andNot(b.locked());
+    out.or(this.touched);
+    return out;
+  }
+
+  /** Only the listed channels are the user's: a draft never claims a channel by differing from the screen. */
+  private void overlayDraft(final StudioPose draft, final com.google.gson.JsonArray edited) {
+    final Basis b = this.basis();
+    this.touched = edited == null ? new java.util.BitSet() : StudioKeyCompose.parse(this.rig, edited);
+    StudioKeyCompose.copy(this.touched, draft, this.pose);
+    b.locked().andNot(this.touched);
+  }
+
+  private static com.google.gson.JsonArray editedList(final com.google.gson.JsonObject draft) {
+    return !unverified(draft) && draft.has("edited") && draft.get("edited").isJsonArray() ? draft.getAsJsonArray("edited") : null;
   }
 
   /** Test hook (Phase 13): answers the "discard unsaved edits?" question without a dialog. Null in normal use. */
@@ -1133,12 +1339,27 @@ public final class PoseStudioView {
   // ---- pose -> scene
 
   public void markDirty() {
+    // Judged before held contacts re-solve their limbs: the solver moving a joint is not the user editing it.
+    final boolean edited = this.shownPose == null || !samePose(this.pose, this.shownPose);
     this.enforceContacts();
     this.dirty = true;
-    this.syncPoseToActiveKeyframe();
+    if(edited || this.contactAction) {
+      this.syncPoseToActiveKeyframe(edited);
+    } else {
+      this.shownPose = this.pose.copy();
+    }
     if(this.clip == null && this.documentTitle.get() != null) {
       this.refreshDocumentTitle();
     }
+  }
+
+  /**
+   * Re-skins the shown pose after the rig's skin weights were swapped in memory (Weight Optimizer V3 preview). Unlike {@link #markDirty()} it neither enforces contacts nor writes the pose into the
+   * active keyframe, so previewing a skin can never change or prompt about the user's draft.
+   */
+  void refreshAfterSkinSwap() {
+    this.dirty = true;
+    this.flush();
   }
 
   /** Applies a pending pose change to the model and overlays (called once per frame; tests call it directly). */
@@ -1149,13 +1370,14 @@ public final class PoseStudioView {
     }
   }
 
-  private void recompute() {
-    this.rot = this.rig.rotations(this.pose.euler);
+  /** Rotations, joint positions and floor shift of a pose, with its mesh skinned into the scratch buffers. */
+  private void solve(final StudioPose of) {
+    this.rot = this.rig.rotations(of.euler);
     final Vector3f[] p = this.clip == null ? this.rig.positions(this.rot) : this.clip.skinJointPositions(this.rig, this.rot, this.playheadKeyPos);
     this.rig.skin(this.rot, p, this.skinPos, this.skinNrm, this.clip != null && this.clip.usesDualQuaternionSkinning());
     // pelvis translation, or the vertical shift that keeps the lowest point of the model on the rest floor
-    float shiftY = this.pose.rootOffset[1];
-    if(this.pose.ground) {
+    float shiftY = of.rootOffset[1];
+    if(of.ground) {
       float low = Float.MAX_VALUE;
       for(int i = 1; i < this.skinPos.length; i += 3) {
         low = Math.min(low, this.skinPos[i]);
@@ -1163,11 +1385,15 @@ public final class PoseStudioView {
       shiftY = this.frozenShiftY != null ? this.frozenShiftY : this.restMinY - low;
     }
     this.lastShiftY = shiftY;
-    final Vector3f shift = new Vector3f(this.pose.rootOffset[0], shiftY, this.pose.rootOffset[2]);
+    final Vector3f shift = new Vector3f(of.rootOffset[0], shiftY, of.rootOffset[2]);
     for(final Vector3f v : p) {
       v.add(shift);
     }
     this.pos = p;
+  }
+
+  private void recompute() {
+    this.solve(this.pose);
     if(!this.samplingClip
       && this.weapon != null
       && !this.weaponConstraint.isTwoHandedActive()
@@ -1175,9 +1401,27 @@ public final class PoseStudioView {
       if(!this.hasActiveHandRelative) {
         this.captureActiveHandRelative();
       } else {
-        this.applyActiveHandRelative(this.rot, p);
+        this.applyActiveHandRelative(this.rot, this.pos);
+        if(this.shownPose != null) {
+          // the weapon following the hand is part of drawing, not a user edit
+          System.arraycopy(this.pose.weaponPos, 0, this.shownPose.weaponPos, 0, 3);
+          System.arraycopy(this.pose.weaponEuler, 0, this.shownPose.weaponEuler, 0, 3);
+        }
       }
     }
+    // A held older draft is painted from here on; the tools keep the joints and floor shift of the working pose.
+    final StudioPose drawn = this.drawnPose();
+    final Matrix3f[] workingRot = this.rot;
+    final Vector3f[] workingPos = this.pos;
+    final float workingShiftY = this.lastShiftY;
+    if(drawn != this.pose) {
+      this.solve(drawn);
+    }
+    final Vector3f shift = new Vector3f(drawn.rootOffset[0], this.lastShiftY, drawn.rootOffset[2]);
+    this.markerPos = this.pos;
+    this.rot = workingRot;
+    this.pos = workingPos;
+    this.lastShiftY = workingShiftY;
     for(int i = 0; i < this.skinPos.length; i += 3) {
       this.meshPoints[i] = (float)((this.skinPos[i] + shift.x) * S);
       this.meshPoints[i + 1] = (float)(-(this.skinPos[i + 1] + shift.y) * S);
@@ -1193,8 +1437,8 @@ public final class PoseStudioView {
     }
     this.mesh.getPoints().setAll(this.meshPoints);
     if(this.weapon != null) {
-      this.weapon.applyTransform(this.pose.weaponEuler, this.pose.weaponPos);
-      this.weapon.meshView.setVisible(this.pose.weaponVisible && this.showWeapon.isSelected());
+      this.weapon.applyTransform(drawn.weaponEuler, drawn.weaponPos);
+      this.weapon.meshView.setVisible(drawn.weaponVisible && this.showWeapon.isSelected());
     }
     this.updateOverlay();
   }
@@ -1208,7 +1452,7 @@ public final class PoseStudioView {
       }
       final boolean visible = this.showSkeleton.isSelected() && (this.showFingers.isSelected() || !this.rig.isFinger(j));
       m.setVisible(visible);
-      final Vector3f p = toScene(this.pos[j]);
+      final Vector3f p = toScene(this.markerPos[j]);
       final double r = (this.rig.isFinger(j) ? 0.35 : 0.9) * this.unit * k * (j == this.selected ? 1.5 : 1.0);
       m.setTranslateX(p.x);
       m.setTranslateY(p.y);
@@ -1220,7 +1464,7 @@ public final class PoseStudioView {
       final Cylinder b = this.bones[j];
       if(b != null) {
         b.setVisible(visible);
-        final Vector3f a = toScene(this.pos[this.rig.parents[j]]);
+        final Vector3f a = toScene(this.markerPos[this.rig.parents[j]]);
         final Vector3f d = new Vector3f(p).sub(a);
         final float len = d.length();
         if(len > 1e-4f) {
@@ -1696,9 +1940,9 @@ public final class PoseStudioView {
     this.btnResetFrame.setText(this.w("Clear Frame Key", "Back to original here"));
     this.btnResetNative.setText(this.w("Clear All Keys", "Remove all my corrections"));
     this.btnResetNative.setTooltip(tip("Delete every correction you made. The animation goes back to the original (or the loaded baseline). You can undo this."));
-    this.btnModeNative.setText(this.w("Baseline only", "Preview Original"));
-    this.btnModeCorrected.setText(this.w("Corrected", "Corrections — Full Strength"));
-    this.btnModeBlended.setText(this.w("Blended", "Corrections — With Blending"));
+    this.btnModeNative.setText(this.w("Baseline only", "Original"));
+    this.btnModeCorrected.setText(this.w("Corrected", "Full Strength"));
+    this.btnModeBlended.setText(this.w("Blended", "Blended"));
     this.blendRangeBox.setText(this.w("Use fade range", "Blend Corrections In and Out"));
     this.btnModeNative.setTooltip(tip("Show the animation without your corrections, for comparison. Your corrections are not deleted. (Technical name: baseline only.)"));
     this.btnModeCorrected.setTooltip(tip("Show the animation with your corrections applied fully."));
@@ -1716,8 +1960,8 @@ public final class PoseStudioView {
     this.btnBakeGrips.setText(this.w("Bake Grips...", "Save grip adjustments to keyframes..."));
     this.btnBakeGrips.setTooltip(tip("Turn the two-handed grip you set up into ordinary keyframes across the chosen frames, so the game replays it. (Technical name: bake grips.) Needs a weapon and a two-hand grip mode."));
     this.btnExportCorr.setText(this.w("Export for the Game (Correction)...", "Export for the Game..."));
-    this.btnExportCorr.setTooltip(tip("Write the file the game reads to replay your corrections (*.animcorr.json). It asks where to save and never replaces a file without asking. (Technical name: export correction.) This is different from Save Project, which keeps your work so you can continue editing."));
-    this.btnSaveAnim.setTooltip(tip("Save Project keeps your animation and all your corrections in one project file so you can continue later (Ctrl+S). The first time it asks for a name. It is NOT the file the game reads: use Export for the Game for that."));
+    this.btnExportCorr.setTooltip(tip("Write the file the game reads to replay your corrections (*.animcorr.json). It asks where to save and never replaces a file without asking. For imported characters and for field animations the game uses it only inside a built and activated package. (Technical name: export correction.) This is different from Save, which keeps your work so you can continue editing."));
+    this.btnSaveAnim.setTooltip(tip("Save keeps your animation and all your corrections in the project file so you can continue later (Ctrl+S). The first time, use Save As to name it. It is NOT the file the game reads: use Export for the Game for that."));
     this.modeNodes.putIfAbsent("ik.targetLabel", this.ikTargetLabel);
     this.modeNodes.putIfAbsent("timeline.insertKey", this.btnInsertKey);
     this.modeNodes.putIfAbsent("quick.fk", this.btnModeFk);
@@ -1746,6 +1990,7 @@ public final class PoseStudioView {
     this.updateScopeEffect();
     this.updateGuidePanel();
     this.updateTimelineUi();
+    this.fitTimeline();
   }
 
   private static String handWords(final String joint) {
@@ -2140,8 +2385,8 @@ public final class PoseStudioView {
   /** The menu item with this label (test hook; walks the menu bar). */
   MenuItem findMenuItem(final String label) {
     final java.util.ArrayDeque<MenuItem> todo = new java.util.ArrayDeque<>();
-    if(this.root.getTop() instanceof VBox top && !top.getChildren().isEmpty() && top.getChildren().get(0) instanceof MenuBar bar) {
-      todo.addAll(bar.getMenus());
+    if(this.menuBar != null) {
+      todo.addAll(this.menuBar.getMenus());
     }
     while(!todo.isEmpty()) {
       final MenuItem mi = todo.poll();
@@ -2244,6 +2489,10 @@ public final class PoseStudioView {
    * older body) is refused with the reason, so the simpler views cannot author it by accident. Null when the key is fine. Advanced keeps the full existing behaviour.
    */
   String authoringBlocked() {
+    // the shared gate for K, Auto Key, pose import and live-capture import
+    if(this.clip != null && this.unverifiedDraftHere()) {
+      return UNVERIFIED_DRAFT_MESSAGE;
+    }
     if(this.clip == null || this.mode == ExperienceMode.ADVANCED || this.scopeBox.getValue() == null) {
       return null;
     }
@@ -2292,9 +2541,7 @@ public final class PoseStudioView {
     }
     final String correctionProblem = this.clip == null || !rs.joints() ? null : ReplaySupport.correctionProblem(this.rig, this.clip, this.weapon);
     final String replayMessage = correctionProblem == null ? rs.note() : "Game correction export and live preview are unavailable. " + correctionProblem;
-    this.replayNote.setText(this.rig.imported && !replayMessage.isEmpty()
-      ? "Imported character · Studio editing only: you can author and save corrections locally in a project, but runtime export and live preview are unavailable. See Package for development-game eligibility."
-      : replayMessage);
+    this.replayNote.setText(replayMessage);
     showNode(this.replayNote, this.clip != null && !replayMessage.isEmpty());
     this.updateGuidePanel();
   }
@@ -2512,11 +2759,13 @@ public final class PoseStudioView {
       }
       this.pose.euler[k] = m;
     }
-    this.markDirty();
-    this.autosave.playFromStart();
-    if(this.weaponConstraint.mode == StudioWeaponConstraint.Mode.TWO_HAND_HAND_DRIVEN) {
+    // one edit, judged once: the hand-driven solve is part of it
+    if(this.weaponConstraint.mode == StudioWeaponConstraint.Mode.TWO_HAND_HAND_DRIVEN && this.weapon != null) {
       this.solveWeaponConstraint();
+    } else {
+      this.markDirty();
     }
+    this.autosave.playFromStart();
     if(j == this.selected) {
       this.refreshControls();
     }
@@ -2525,11 +2774,10 @@ public final class PoseStudioView {
   private void recordUndo() {
     final long now = System.nanoTime();
     if(now - this.lastEditNanos > 400_000_000L) { // one undo step per gesture, not per mouse event
-      this.undo.push(this.editorSnapshot());
+      this.pushGesture();
       if(this.undo.size() > 200) {
         this.undo.removeLast();
       }
-      this.redo.clear();
     }
     this.lastEditNanos = now;
     if(this.clip != null) {
@@ -2539,12 +2787,19 @@ public final class PoseStudioView {
 
   private EditorSnapshot editorSnapshot() {
     return new EditorSnapshot(this.pose.copy(), this.correctionLayer.copy(), this.weaponConstraint.copy(), this.contacts.copy(),
-      this.unsavedFrameEdits, this.playheadKeyPos, this.retainedDraft);
+      this.unsavedFrameEdits, this.playheadKeyPos, this.retainedDraft,
+      this.clip == null ? null : this.basis(), (java.util.BitSet)this.touched.clone(), this.previewMode);
+  }
+
+  private void pushGesture() {
+    this.pendingGesture = this.editorSnapshot();
+    this.pendingRedo = new java.util.ArrayList<>(this.redo);
+    this.undo.push(this.pendingGesture);
+    this.redo.clear();
   }
 
   private void forceUndoPoint() {
-    this.undo.push(this.editorSnapshot());
-    this.redo.clear();
+    this.pushGesture();
     this.lastEditNanos = 0;
     if(this.clip != null) {
       this.autosave.playFromStart();
@@ -2573,11 +2828,20 @@ public final class PoseStudioView {
     this.captureActiveHandRelative();
     this.unsavedFrameEdits = snap.frameEdited();
     this.retainedDraft = snap.retainedDraft();
+    final boolean samePlayhead = snap.playhead() == this.playheadKeyPos;
     if(snap.frameEdited()) {
       this.playheadKeyPos = snap.playhead();
     }
+    this.basis = snap.basis();
+    this.touched = (java.util.BitSet)snap.touched().clone();
+    this.pendingGesture = null;
+    this.shownPose = this.pose.copy();
     this.dirty = true;
     this.lastEditNanos = 0;
+    // a pose captured under another preview or position is not what this view shows: redraw it (a draft is kept by the redraw)
+    if(this.clip != null && (snap.previewMode() != this.previewMode || !snap.frameEdited() && !samePlayhead)) {
+      this.applyPlayheadPose();
+    }
     this.refreshBlendControls();
     this.refreshControls();
     this.updateTimelineUi();
@@ -2586,10 +2850,13 @@ public final class PoseStudioView {
   }
 
   private void afterBulkChange(final String what) {
+    this.editRefused = false;
     this.markDirty();
     this.refreshControls();
     this.autosave.playFromStart();
-    this.say(what);
+    if(!this.editRefused) {
+      this.say(what);
+    }
   }
 
   public void resetAll() {
@@ -2923,8 +3190,11 @@ public final class PoseStudioView {
     } else {
       this.ikTargetWorld.set(this.rig.pivots[c.end]);
     }
+    this.editRefused = false;
     this.solveIkFromTarget();
-    this.say("Reset IK target for " + this.activeIkLimb.label);
+    if(!this.editRefused) {
+      this.say("Reset IK target for " + this.activeIkLimb.label);
+    }
   }
 
   public void beginIkDrag(final int axis, final double px, final double py) {
@@ -2996,10 +3266,7 @@ public final class PoseStudioView {
     this.ikDragAxis = -1;
     this.frozenShiftY = null;
     this.lastEditNanos = System.nanoTime();
-    this.markDirty();
-    if(this.autoKeyBox.isSelected() && this.clip != null) {
-      this.insertOrUpdateCorrectiveKey();
-    }
+    this.markDirty();   // Auto Key records there, and only when the drag changed the pose
   }
 
   private void solveIkFromTarget() {
@@ -3550,7 +3817,12 @@ public final class PoseStudioView {
     if(sel == null) {
       return "there is no supported character in the game right now.";
     }
-    if(!sel.character().equalsIgnoreCase(this.rig.character)) {
+    if(this.rig.imported) {
+      final String problem = ReplaySupport.liveImportedProblem(this.rig, this.clip, sel);
+      if(problem != null) {
+        return problem;
+      }
+    } else if(!sel.character().equalsIgnoreCase(this.rig.character)) {
       return "the game character (" + sel.character() + ") is not the character open here (" + this.rig.character + ").";
     }
     if(!sel.nativeFingerprint().isEmpty() && !this.rig.nativeModelFingerprint.isEmpty()
@@ -4054,7 +4326,7 @@ public final class PoseStudioView {
     return java.util.List.copyOf(this.liveRecentByChar.getOrDefault(character.toLowerCase(java.util.Locale.ROOT), java.util.List.of()));
   }
 
-  private static Path configuredCorrectionsDir() {
+  static Path configuredCorrectionsDir() {
     try {
       final Path preference = correctionFolderPreference();
       if(Files.isRegularFile(preference)) {
@@ -4240,12 +4512,20 @@ public final class PoseStudioView {
     if(chosen != null) {
       return chosen;
     }
+    if(ReplaySupport.supportsImportedDart(this.rig)) {
+      return s.instances().stream().filter(i -> ReplaySupport.liveImportedProblem(this.rig, null, i) == null).findFirst().orElse(s.instances().getFirst());
+    }
     return s.instances().stream().filter(i -> this.rig.character.equalsIgnoreCase(i.character()) && this.rig.bindVersion == i.rigVersion()
       && !this.rig.nativeModelFingerprint.isEmpty() && this.rig.nativeModelFingerprint.equals(i.nativeFingerprint())).findFirst().orElse(s.instances().getFirst());
   }
 
   /** Plain-English compatibility of the game's character and clip with what is loaded here. Never claims a match it did not check. */
   String liveCompatibilityText(final LiveSnapshot.Instance i) {
+    if(ReplaySupport.supportsImportedDart(this.rig)) {
+      final String problem = ReplaySupport.liveImportedProblem(this.rig, this.clip, i);
+      return problem != null ? problem : this.clip == null ? "The imported battle package matches. Open a native animation to preview a correction."
+        : "The imported battle package and native animation match. Joint and root corrections can be previewed.";
+    }
     final boolean sameChar = i.character().equalsIgnoreCase(this.rig.character);
     final StringBuilder sb = new StringBuilder();
     sb.append(sameChar ? "The game character matches the character open here." : "The game character (" + i.character() + ") is not the character open here (" + this.rig.character + ").");
@@ -4342,6 +4622,10 @@ public final class PoseStudioView {
 
   boolean unsavedFrameEditsForTest() {
     return this.unsavedFrameEdits;
+  }
+
+  CheckBox autoKeyBoxForTest() {
+    return this.autoKeyBox;
   }
 
   void setAutoKeyForTest(final boolean on) {
@@ -4850,13 +5134,22 @@ public final class PoseStudioView {
     this.afterContactChange("Contact point of the " + limbName(limb).toLowerCase() + " set to " + String.format("%.1f cm", Math.max(0f, cm)) + " below the joint");
   }
 
+  /** A contact tool leaves what it moved as a draft; K or Apply writes it, Auto Key does not. */
   private void afterContactChange(final String message) {
-    this.markDirty();
+    this.contactAction = true;
+    this.editRefused = false;
+    try {
+      this.markDirty();
+    } finally {
+      this.contactAction = false;
+    }
     this.flush();
     this.autosave.playFromStart();
     this.refreshControls();
     this.updateOverlay();
-    this.say(message);
+    if(!this.editRefused) {
+      this.say(message);
+    }
   }
 
   /** Called from markDirty: re-solves the held limbs for the pose that was just edited. The root, other limbs and the weapon are never touched. */
@@ -5303,7 +5596,7 @@ public final class PoseStudioView {
     for(float kp = s; kp <= e + 1e-4f; kp += Math.max(0.25f, step)) {
       final float clampedKp = Math.min(e, kp);
       this.clip.sample(clampedKp, nat);
-      this.correctionLayer.evaluate(clampedKp, nat, work, 1.0f, this.rig, this.weapon != null ? this.weapon.handJoint : "RightHand");
+      this.evaluatePreview(PreviewMode.CORRECTED, clampedKp, nat, work, 1.0f);
       final Matrix3f[] rTmp = this.rig.rotations(work.euler);
       final Vector3f[] pTmp = this.clip.skinJointPositions(this.rig, rTmp, clampedKp);
       float shiftY = work.rootOffset[1];
@@ -5316,7 +5609,7 @@ public final class PoseStudioView {
       }
       this.weaponConstraint.solve(this.rig, this.ik, work, new Vector3f(work.rootOffset[0], shiftY, work.rootOffset[2]), this.limits.isSelected());
       final StudioCorrectionLayer.CorrectiveKeyframe kf = this.correctionLayer.insertOrUpdate(
-        clampedKp, work, nat, this.rig, StudioCorrectionLayer.Scope.BODY_AND_WEAPON, BodyRegion.FULL_BODY, -1
+        clampedKp, StudioKeyCompose.toStored(work, nat, this.fieldRoot()), nat, this.rig, StudioCorrectionLayer.Scope.BODY_AND_WEAPON, BodyRegion.FULL_BODY, -1
       );
       kf.weaponAttachMode = StudioCorrectionLayer.WeaponAttachMode.WORLD;
       if(this.clip.isBattle()) {
@@ -5558,7 +5851,7 @@ public final class PoseStudioView {
     );
 
     final Button save = new Button("Save Pose");
-    save.setTooltip(tip("Save the pose you see now as a single pose file (*.pose.json) that you can import into an animation later. This is NOT your animation project: use Save Project for that."));
+    save.setTooltip(tip("Save the pose you see now as a single pose file (*.pose.json) that you can import into an animation later. This is NOT your animation project: use Save or Save As for that."));
     save.setOnAction(e -> this.writeFile(this.savedFile, true));
     final Button load = new Button("Load saved pose");
     load.setOnAction(e -> this.loadSaved());
@@ -5726,8 +6019,8 @@ public final class PoseStudioView {
     final VBox displayTabBox = new VBox(8);
     displayTabBox.setPadding(new Insets(8));
     final FlowPane showPane = this.weapon != null
-      ? new FlowPane(8, 4, this.showModel, this.showSkeleton, this.showFingers, this.showWeapon, this.nativeGhostBox)
-      : new FlowPane(8, 4, this.showModel, this.showSkeleton, this.showFingers, this.nativeGhostBox);
+      ? new FlowPane(8, 4, this.showModel, this.showSkeleton, this.showFingers, this.showWeapon)
+      : new FlowPane(8, 4, this.showModel, this.showSkeleton, this.showFingers);
     final FlowPane views = new FlowPane(6, 4);
     views.getChildren().add(new Label("Camera:"));
     final String[] names = {"Front", "Back", "Left", "Right", "Top"};
@@ -5753,7 +6046,12 @@ public final class PoseStudioView {
     this.inspectorTabs.setMinWidth(0);
     this.inspectorTabs.setPrefWidth(340);
     this.inspectorTabs.setAccessibleText("Pose Studio inspector");
-    this.inspectorTabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> this.updateGuidePanel());
+    this.inspectorTabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
+      this.updateGuidePanel();
+      if(this.packagePanel != null && b != null && b.getUserData() == InspectorTab.PACKAGE) {
+        this.packagePanel.shown();
+      }
+    });
     this.addInspectorTab(InspectorTab.POSE, "Pose", poseTabBox);
     this.addInspectorTab(InspectorTab.IK, "IK", ikTabBox);
     this.addInspectorTab(InspectorTab.WEAPON, "Weapon", weaponTabBox);
@@ -5789,12 +6087,43 @@ public final class PoseStudioView {
     this.viewPane.setMinSize(160, 140);
     this.viewPane.setFocusTraversable(true); // so Ctrl+Z / Ctrl+S work after clicking in the view
 
+    // The latest status message, over the 3D view so it can be read whichever inspector tab is open. It takes no layout space.
+    final Label statusBar = new Label();
+    statusBar.setId("studio-status-bar");
+    statusBar.getStyleClass().add("studio-status-bar");
+    statusBar.textProperty().bind(this.status.textProperty());
+    statusBar.setVisible(false);
+    // shown for a while after each new message, then out of the way of the character
+    final javafx.animation.PauseTransition statusTimer = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(9));
+    statusTimer.setOnFinished(e -> statusBar.setVisible(false));
+    this.status.textProperty().addListener((o, a, b) -> {
+      statusBar.setVisible(b != null && !b.isEmpty());
+      statusTimer.playFromStart();
+      if(b != null && !b.isEmpty()) {
+        this.recentMessages.addFirst(java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")) + "  " + b);
+        while(this.recentMessages.size() > 100) {
+          this.recentMessages.removeLast();
+        }
+      }
+    });
+    statusBar.setWrapText(true);
+    statusBar.setMouseTransparent(true);
+    statusBar.setViewOrder(-1);
+    statusBar.maxWidthProperty().bind(this.viewPane.widthProperty());
+    statusBar.prefWidthProperty().bind(this.viewPane.widthProperty());
+    statusBar.layoutYProperty().bind(this.viewPane.heightProperty().subtract(statusBar.heightProperty()));
+    this.viewPane.getChildren().add(statusBar);
+
     this.horizontalSplit.setOrientation(Orientation.HORIZONTAL);
     this.buildGuidePanel();
-    this.inspectorBox.getChildren().setAll(this.guideBox, this.inspectorTabs);
+    this.inspectorTabs.getStyleClass().add("studio-inspector");
+    this.inspectorTabs.setFocusTraversable(false);
+    this.inspectorBox.getChildren().setAll(this.guideBox, new InspectorTabBar(this.inspectorTabs), this.inspectorTabs);
     VBox.setVgrow(this.inspectorTabs, Priority.ALWAYS);
-    this.inspectorBox.setMinWidth(0);
+    // The expanded inspector is never narrower than its tab rows, so no tab can be cut off.
+    this.inspectorBox.setMinWidth(javafx.scene.layout.Region.USE_COMPUTED_SIZE);
     this.inspectorBox.setPrefWidth(340);
+    this.root.getStylesheets().add(java.util.Objects.requireNonNull(PoseStudioView.class.getResource("studio.css"), "studio.css").toExternalForm());
     this.horizontalSplit.getItems().setAll(this.leftPane, this.viewPane, this.inspectorBox);
     this.horizontalSplit.setDividerPositions(this.savedLeftDivider, this.savedRightDivider);
     SplitPane.setResizableWithParent(this.leftPane, false);
@@ -5806,6 +6135,8 @@ public final class PoseStudioView {
     this.verticalSplit.setDividerPositions(this.savedTimelineDivider);
     SplitPane.setResizableWithParent(this.timelineWrapper, false);
     this.setTimelineCollapsed(false, false);
+    this.verticalSplit.heightProperty().addListener((o, a, b) -> javafx.application.Platform.runLater(this::fitTimeline));
+    this.timelineWrapper.widthProperty().addListener((o, a, b) -> javafx.application.Platform.runLater(this::fitTimeline));
 
     final Button quickUndo = new Button("Undo");
     quickUndo.setOnAction(e -> this.undo());
@@ -5813,7 +6144,23 @@ public final class PoseStudioView {
     quickRedo.setOnAction(e -> this.redo());
     final Button quickReset = new Button("Reset Pose");
     quickReset.setOnAction(e -> this.resetAll());
-    this.btnToggleLeft.setOnAction(e -> this.setLeftCollapsed(!this.leftCollapsed));
+    this.btnToggleLeft.setOnAction(e -> {
+      this.leftChosenByUser = true;
+      this.leftAutoCollapsed = false;
+      this.setLeftCollapsed(!this.leftCollapsed);
+    });
+    // In a narrow window the skeleton panel gives its room to the 3D view; the Skeleton button brings it back.
+    this.root.widthProperty().addListener((o, a, b) -> {
+      if(b.doubleValue() > 0 && !this.leftChosenByUser) {
+        if(b.doubleValue() < NARROW_WIDTH && !this.leftCollapsed) {
+          this.leftAutoCollapsed = true;
+          this.setLeftCollapsed(true);
+        } else if(b.doubleValue() >= NARROW_WIDTH && this.leftAutoCollapsed) {
+          this.leftAutoCollapsed = false;
+          this.setLeftCollapsed(false);
+        }
+      }
+    });
     this.btnToggleRight.setOnAction(e -> this.setRightCollapsed(!this.rightCollapsed));
     this.btnToggleTimeline.setOnAction(e -> this.setTimelineCollapsed(!this.timelineCollapsed, true));
     this.modeBox.getItems().setAll(ExperienceMode.values());
@@ -5827,15 +6174,35 @@ public final class PoseStudioView {
     quickReset.setTooltip(tip("Put the whole pose back to the original for this frame. You can undo it."));
     final Label modeLabel = new Label("Mode:");
     final Label levelLabel = new Label("View:");
-    final FlowPane quickBar = new FlowPane(6, 4,
+    final Button quickImport = new Button("Import Character…");
+    quickImport.setId("quick-import-character");
+    quickImport.setTooltip(tip("Bring your own .glb character into the game: choose the file, check its skeleton, calibrate and connect the original animations."));
+    quickImport.setOnAction(e -> CharacterImportUi.showImportDialog(this));
+    final Button quickPackage = new Button("Package…");
+    quickPackage.setId("quick-package");
+    quickPackage.getStyleClass().add("primary-action");
+    quickPackage.setTooltip(tip("Build this imported character into a package and activate it for the game."));
+    quickPackage.setOnAction(e -> this.showPackageTab());
+    showNode(quickPackage, this.rig.imported);
+    final FlowPane quickBar = new FlowPane(4, 4,
       levelLabel, this.modeBox, new Label("|"), modeLabel, this.btnModeFk, this.btnModeIk,
       guideMenu, quickUndo, quickRedo, quickReset, helpMenu,
       this.btnToggleLeft, this.btnToggleRight, this.btnToggleTimeline
     );
-    quickBar.setPadding(new Insets(4, 8, 4, 8));
+    quickBar.getStyleClass().add("quick-bar");
+    quickBar.setPadding(new Insets(4, 6, 4, 6));
     quickBar.setStyle("-fx-background-color: #e8ecf2; -fx-border-color: #c5ccd6; -fx-border-width: 0 0 1 0;");
 
-    final VBox topBox = new VBox(this.buildMenuBar(), quickBar);
+    // The character workflow sits at the right end of the menu row: always visible, and no extra toolbar height.
+    this.menuBar = this.buildMenuBar();
+    HBox.setHgrow(this.menuBar, Priority.ALWAYS);
+    final HBox workflow = new HBox(4, quickImport, quickPackage);
+    workflow.setAlignment(Pos.CENTER_RIGHT);
+    workflow.setPadding(new Insets(1, 6, 1, 6));
+    workflow.getStyleClass().add("quick-bar");
+    final HBox menuRow = new HBox(this.menuBar, workflow);
+    menuRow.getStyleClass().add("menu-row");
+    final VBox topBox = new VBox(menuRow, quickBar);
     this.root.setTop(topBox);
     this.root.setCenter(this.verticalSplit);
     this.root.setOnKeyPressed(e -> {
@@ -6009,16 +6376,14 @@ public final class PoseStudioView {
     this.provenanceLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #9aa5b4;");
     this.unsavedLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #ff9a2e;");
     this.btnLoadAnim.setOnAction(e -> this.chooseAndLoadClip());
-    this.btnSaveAnim.setTooltip(tip("Save Animation Project (*.animproj.json)"));
-    this.btnSaveAnim.setText("Save Project");
-    this.btnSaveAnim.setTooltip(tip("Save the project to the file it was loaded from or last saved to; with no file yet this is Save As (Ctrl+S)"));
+    this.btnSaveAnim.setTooltip(tip("Save the project to the file it was loaded from or last saved to (Ctrl+S). Use Save As the first time."));
     this.btnSaveAnim.setOnAction(e -> this.saveProject());
     this.btnLoadProject.setTooltip(tip("Load Animation Project (*.animproj.json)"));
     this.btnLoadProject.setOnAction(e -> this.chooseAndLoadProject());
     this.btnExportCorr.setText("Export Correction...");
     this.btnExportCorr.setTooltip(tip("Export the corrective keys as an Animation Correction (*.animcorr.json): choose the destination, existing files are never overwritten without confirmation"));
     this.btnExportCorr.setOnAction(e -> this.exportCorrectionFile());
-    this.btnSaveAs.setTooltip(tip("Save Animation Project to a new file"));
+    this.btnSaveAs.setTooltip(tip("Save the project to a new file and continue working in it (Ctrl+Shift+S)."));
     this.btnSaveAs.setOnAction(e -> this.saveProjectAs());
     this.btnResetNative.setText("Clear All Keys");
     this.btnResetNative.setTooltip(tip("Delete every corrective key. The loaded baseline (Native or Production) stays loaded and is what you see afterwards; it does not switch to Native"));
@@ -6033,10 +6398,8 @@ public final class PoseStudioView {
       }
     });
 
-    final FlowPane transport = new FlowPane(6, 4,
-      this.btnLoadAnim, this.btnLoadProject, this.btnSaveAnim, this.btnSaveAs, this.btnExportCorr
-    );
-    transport.setAlignment(Pos.CENTER_LEFT);
+    final HBox fileGroup = new HBox(4, this.btnLoadAnim, this.btnLoadProject, this.btnSaveAnim, this.btnSaveAs, this.btnExportCorr);
+    fileGroup.setAlignment(Pos.CENTER_LEFT);
     // Phase 9.1: the secondary playback controls live in their own row (always shown in Advanced, behind 'More timeline options' in Intermediate, hidden in Beginner)
     final FlowPane moreRow = new FlowPane(6, 4,
       new Label("Speed:"), this.speedBox,
@@ -6052,7 +6415,7 @@ public final class PoseStudioView {
     this.btnTimelineMore.setTooltip(tip("Show speed, playback range, zoom and advanced key controls."));
     this.btnTimelineMore.setOnAction(e -> this.applyExperienceMode());
     this.modeNodes.put("timeline.loadProject", this.btnLoadProject);
-    this.tag(this.btnSaveAs, ExperienceMode.INTERMEDIATE, "timeline.saveAs");
+    this.tag(this.btnSaveAs, ExperienceMode.BEGINNER, "timeline.saveAs");
     this.modeNodes.put("timeline.export", this.btnExportCorr);
     this.modeNodes.put("timeline.saveProject", this.btnSaveAnim);
     this.rule("timeline.more", this.btnTimelineMore, () -> this.mode == ExperienceMode.INTERMEDIATE);
@@ -6116,8 +6479,15 @@ public final class PoseStudioView {
         }
       });
     });
-    this.autoKeyBox.setSelected(false);
-    this.autoKeyBox.setTooltip(tip("When enabled, joint/weapon edits automatically create a corrective keyframe"));
+    this.autoKeyBox.setSelected(autoKeyPreference());
+    this.autoKeyBox.setTooltip(tip("On: every pose change you make while paused is saved as a correction at this frame (Undo reverses it). Playing, scrubbing, preview, blending and camera changes record nothing.\nOff: press K to keep a change."));
+    this.autoKeyBox.textProperty().bind(javafx.beans.binding.Bindings.when(this.autoKeyBox.selectedProperty()).then("Auto Key ● recording").otherwise("Auto Key off"));
+    this.autoKeyBox.setAccessibleText("Auto Key: record pose changes as corrections automatically");
+    this.autoKeyBox.setOnAction(e -> {
+      this.autoKeyBox.setStyle(autoKeyStyle(this.autoKeyBox.isSelected()));
+      saveAutoKeyPreference(this.autoKeyBox.isSelected());
+      this.say(this.autoKeyBox.isSelected() ? "Auto Key on: pose changes are recorded as corrections." : "Auto Key off: press K to keep a pose change.");
+    });
 
     this.scopeBox.getItems().setAll(StudioCorrectionLayer.Scope.values());
     this.scopeBox.setValue(StudioCorrectionLayer.Scope.SELECTED_JOINTS);
@@ -6145,19 +6515,20 @@ public final class PoseStudioView {
 
     final javafx.scene.control.MenuButton keysMenu = this.buildKeysMenuButton();
     final Label scopeLabel = new Label("Scope:");
-    final FlowPane editRow = new FlowPane(6, 4,
-      keysMenu, this.btnResetFrame,
-      this.selectionLabel,
-      this.autoKeyBox,
-      scopeLabel, this.scopeBox, this.regionBox
-    );
-    final FlowPane previewRow = new FlowPane(6, 4,
-      new Label("Preview only"), this.btnModeNative, this.btnModeCorrected, this.btnModeBlended, this.nativeGhostBox);
-    previewRow.setAlignment(Pos.CENTER_LEFT);
-    editRow.setAlignment(Pos.CENTER_LEFT);
+    // Preview choice and correction authoring share one row; both stay visible without scrolling.
+    for(final ToggleButton choice : new ToggleButton[] {this.btnModeNative, this.btnModeCorrected, this.btnModeBlended}) {
+      choice.getStyleClass().add("preview-choice");
+    }
+    final Label previewLabel = timelineLabel("Preview", this.btnModeNative);
+    previewLabel.setTooltip(tip("Only changes what you look at here. It never changes your corrections or what is exported."));
+    final HBox previewGroupBox = new HBox(2, previewLabel, this.btnModeNative, this.btnModeCorrected, this.btnModeBlended);
+    previewGroupBox.setAlignment(Pos.CENTER_LEFT);
+    HBox.setMargin(previewLabel, new Insets(0, 4, 0, 0));
+    final HBox scopeGroup = new HBox(4, scopeLabel, this.scopeBox, this.regionBox);
+    scopeGroup.setAlignment(Pos.CENTER_LEFT);
     this.tag(keysMenu, ExperienceMode.INTERMEDIATE, "timeline.keysMenu");
     this.tag(this.selectionLabel, ExperienceMode.INTERMEDIATE, "timeline.selection");
-    this.tag(this.autoKeyBox, ExperienceMode.INTERMEDIATE, "timeline.autoKey");
+    this.tag(this.autoKeyBox, ExperienceMode.BEGINNER, "timeline.autoKey");   // on by default, so every level can see and turn it off
     this.tag(scopeLabel, ExperienceMode.INTERMEDIATE, "timeline.scopeLabel");
     this.tag(this.scopeBox, ExperienceMode.INTERMEDIATE, "timeline.scope");
     this.tag(this.regionBox, ExperienceMode.INTERMEDIATE, "timeline.region");
@@ -6214,16 +6585,24 @@ public final class PoseStudioView {
       new HBox(4, timelineLabel("Fade-out start", this.blendOutStartSpin), this.blendOutStartSpin),
       new HBox(4, timelineLabel("Fade-out end", this.blendOutEndSpin), this.blendOutEndSpin));
     correctionControls.setAlignment(Pos.CENTER_LEFT);
-    this.tag(correctionControls, ExperienceMode.INTERMEDIATE, "timeline.blendRow");
-    for(final FlowPane row : new FlowPane[] {transport, moreRow, editRow, previewRow, correctionControls}) {
-      for(final var node : row.getChildren()) {
-        if(node instanceof Label l && l != this.timeLabel && l != this.unsavedLabel && l != this.selectionLabel) {
-          l.setStyle("-fx-text-fill: #c8d1dc;");
-        } else if(node instanceof CheckBox cb) {
-          cb.setStyle("-fx-text-fill: #c8d1dc;");
-        }
-      }
-    }
+    // The blending settings fold away; the level rule is on the wrapper and the user's open/closed choice on the row inside it.
+    final Label blendHint = new Label("These settings do not show while Preview is not Blended. They are still saved in exported corrections.");
+    blendHint.setWrapText(true);
+    blendHint.setStyle("-fx-text-fill: #ffd166; -fx-font-size: 11px;");
+    blendHint.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+    blendHint.managedProperty().bind(this.btnModeBlended.selectedProperty().not());
+    blendHint.visibleProperty().bind(blendHint.managedProperty());
+    final VBox blendPanel = new VBox(2, blendHint, correctionControls);
+    blendPanel.managedProperty().bind(this.btnTimelineBlend.selectedProperty());
+    blendPanel.visibleProperty().bind(blendPanel.managedProperty());
+    final VBox blendSection = new VBox(blendPanel);
+    this.btnTimelineBlend.textProperty().bind(javafx.beans.binding.Bindings.when(this.btnTimelineBlend.selectedProperty())
+      .then("▾ Blending").otherwise("▸ Blending"));
+    this.btnTimelineBlend.setAccessibleText("Blending settings");
+    this.btnTimelineBlend.setTooltip(tip("Show or hide strength, easing and the fade-in / fade-out range of your corrections."));
+    this.btnTimelineBlend.setOnAction(e -> this.fitTimeline());
+    this.tag(blendSection, ExperienceMode.INTERMEDIATE, "timeline.blendRow");
+    this.tag(this.btnTimelineBlend, ExperienceMode.INTERMEDIATE, "timeline.blendToggle");
 
     this.buildTrackTree();
     this.trackTree.setPrefWidth(190);
@@ -6314,12 +6693,33 @@ public final class PoseStudioView {
     HBox.setHgrow(this.timelineScroll, Priority.ALWAYS);
     VBox.setVgrow(tracksArea, Priority.ALWAYS);
 
-    final FlowPane provRow = new FlowPane(6, 4,
-      this.btnPlay, this.btnFirst, this.btnPrevKey, this.btnPrevFrame, this.btnNextFrame, this.btnNextKey, this.btnLast,
-      this.loopBox, this.btnInsertKey, this.btnDeleteKey, this.btnBakeGrips, this.btnTimelineMore, this.timeLabel
-    );
+    final HBox playbackGroup = new HBox(4, this.btnPlay, this.btnFirst, this.btnPrevKey, this.btnPrevFrame, this.btnNextFrame, this.btnNextKey, this.btnLast, this.loopBox);
+    playbackGroup.setAlignment(Pos.CENTER_LEFT);
+    for(final ButtonBase b : new ButtonBase[] {this.btnFirst, this.btnPrevKey, this.btnPrevFrame, this.btnNextFrame, this.btnNextKey, this.btnLast}) {
+      b.setAccessibleText(b.getTooltip().getText());
+    }
+    final FlowPane provRow = new FlowPane(6, 4, playbackGroup, timelineSeparator(), fileGroup, timelineSeparator(), this.timeLabel);
     provRow.setAlignment(Pos.CENTER_LEFT);
+    final Label optionSeparator = timelineSeparator();
+    this.tag(optionSeparator, ExperienceMode.INTERMEDIATE, "timeline.optionSeparator");
+    final FlowPane authorRow = new FlowPane(6, 4,
+      previewGroupBox, this.nativeGhostBox, timelineSeparator(),
+      this.btnInsertKey, this.btnDeleteKey, this.btnResetFrame, this.btnBakeGrips, keysMenu, this.selectionLabel, this.autoKeyBox, scopeGroup, optionSeparator,
+      this.btnTimelineBlend, this.btnTimelineMore);
+    authorRow.setAlignment(Pos.CENTER_LEFT);
     this.loopBox.setStyle("-fx-text-fill: #c8d1dc;");
+    this.nativeGhostBox.setStyle("-fx-text-fill: #c8d1dc;");
+    this.autoKeyBox.setStyle(autoKeyStyle(this.autoKeyBox.isSelected()));
+    scopeLabel.setStyle("-fx-text-fill: #c8d1dc;");
+    for(final FlowPane row : new FlowPane[] {moreRow, correctionControls}) {
+      for(final var node : row.getChildren()) {
+        if(node instanceof Label l) {
+          l.setStyle("-fx-text-fill: #c8d1dc;");
+        } else if(node instanceof CheckBox cb) {
+          cb.setStyle("-fx-text-fill: #c8d1dc;");
+        }
+      }
+    }
 
     this.guideLabel.setWrapText(true);
     this.guideLabel.setMaxWidth(900);
@@ -6334,7 +6734,7 @@ public final class PoseStudioView {
     this.tag(this.trackTree, ExperienceMode.INTERMEDIATE, "timeline.tracks");
     this.tag(this.provenanceLabel, ExperienceMode.ADVANCED, "timeline.provenance");
     this.tag(this.btnBakeGrips, ExperienceMode.INTERMEDIATE, "timeline.bake");
-    this.timelineBody = new VBox(4, transport, previewRow, correctionControls, editRow, this.scopeEffectLabel, moreRow, tracksArea, this.provenanceLabel);
+    this.timelineBody = new VBox(4, blendSection, moreRow, this.scopeEffectLabel, tracksArea, this.provenanceLabel);
     this.timelineBodyScroll = new ScrollPane(this.timelineBody);
     this.timelineBodyScroll.setFitToWidth(true);
     this.timelineBodyScroll.setFitToHeight(true);
@@ -6342,11 +6742,43 @@ public final class PoseStudioView {
     this.timelineBodyScroll.setStyle("-fx-background: #1f2329; -fx-background-color: #1f2329;");
     VBox.setVgrow(this.timelineBodyScroll, Priority.ALWAYS);
 
-    final VBox box = new VBox(4, provRow, this.draftBar, this.noticeLabel, this.timelineBodyScroll);
+    this.timelinePrimary = new VBox(4, provRow, authorRow, this.draftBar, this.noticeLabel);
+    this.timelinePrimary.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
+    final VBox box = new VBox(4, this.timelinePrimary, this.timelineBodyScroll);
     box.setPadding(new Insets(6, 10, 6, 10));
     box.setMinHeight(36);
     box.setStyle("-fx-background-color: #1f2329; -fx-border-color: #363c46; -fx-border-width: 1 0 0 0;");
     return box;
+  }
+
+  private static Label timelineSeparator() {
+    final Label separator = new Label("│");
+    separator.getStyleClass().add("timeline-separator");
+    return separator;
+  }
+
+  /**
+   * While the user has not dragged the timeline divider, the timeline is as tall as its content needs, up to a fixed limit, so a
+   * taller window gives the extra room to the 3D view. The playback and correction rows are never cut off.
+   */
+  private void fitTimeline() {
+    if(this.timelineWrapper == null || this.verticalSplit.getDividers().isEmpty()) {
+      return;
+    }
+    final double total = this.verticalSplit.getHeight();
+    final double width = this.timelineWrapper.getWidth() - 20;
+    if(total <= 0 || width <= 0 || !this.timelineAuto && !this.timelineCollapsed) {
+      return;
+    }
+    this.timelineWrapper.applyCss();
+    final double primary = Math.ceil(this.timelinePrimary.prefHeight(width)) + 14;
+    double height = primary;
+    if(!this.timelineCollapsed) {
+      final double content = primary + 4 + Math.ceil(this.timelineBody.prefHeight(width));
+      height = Math.max(primary, Math.min(content, Math.min(TIMELINE_AUTO_MAX, total * 0.40)));
+    }
+    this.autoTimelinePosition = 1 - (height + 4) / total;
+    this.verticalSplit.setDividerPosition(0, this.autoTimelinePosition);
   }
 
   private static Label timelineLabel(final String text, final javafx.scene.Node control) {
@@ -6493,10 +6925,8 @@ public final class PoseStudioView {
     mRecover.setOnAction(e -> this.chooseRecovery());
     final MenuItem mSavePose = new MenuItem("Save Pose (single pose file)");
     mSavePose.setOnAction(e -> { if(this.clip != null) this.writeClipFile(this.animSavedFile, true); else this.writeFile(this.savedFile, true); });
-    final MenuItem mSaveProj = new MenuItem("Save Project (Ctrl+S)");
-    mSaveProj.setOnAction(e -> this.saveProject());
-    final MenuItem mSaveProjAs = new MenuItem("Save Project As... (Ctrl+Shift+S)");
-    mSaveProjAs.setOnAction(e -> this.saveProjectAs());
+    this.menuSave.setOnAction(e -> this.saveProject());
+    this.menuSaveAs.setOnAction(e -> this.saveProjectAs());
     final MenuItem mExportPose = new MenuItem("Export Pose Copy (not the game file)");
     mExportPose.setOnAction(e -> this.export());
     final MenuItem mExportCorr = new MenuItem("Export for the Game...");
@@ -6516,9 +6946,14 @@ public final class PoseStudioView {
     mExplorer.setOnAction(e -> PoseStudioApp.showSceneExplorer(this));
     final MenuItem mNativeActors = new MenuItem("Native Actor Inspection…");
     mNativeActors.setOnAction(e -> PoseStudioApp.showNativeActors(this));
-    fileMenu.getItems().addAll(mExplorer, mNativeActors, new SeparatorMenuItem(), mLoadAnim, mLoadProj, mSaveProj, mSaveProjAs, mRecoverPrevious, mRecover,
+    fileMenu.getItems().addAll(mExplorer, mNativeActors, new SeparatorMenuItem(), mLoadAnim, mLoadProj, this.menuSave, this.menuSaveAs, mRecoverPrevious, mRecover,
       new SeparatorMenuItem(), mImportCorr, mExportCorr, mCorrectionFolder, new SeparatorMenuItem(), mSavePose, mExportPose, new SeparatorMenuItem(), mImportWeapon,
       mOpenImported, new SeparatorMenuItem(), mImportCharacter, mOpenCharacter);
+    if(this.rig.imported) {
+      final MenuItem mPackage = new MenuItem("Build or Activate Package...");
+      mPackage.setOnAction(e -> this.showPackageTab());
+      fileMenu.getItems().add(mPackage);
+    }
 
     final Menu editMenu = new Menu("Edit");
     final MenuItem mUndo = new MenuItem("Undo (Ctrl+Z)");
@@ -6547,7 +6982,11 @@ public final class PoseStudioView {
     final Menu viewMenu = new Menu("View");
     this.menuShowLeft = new CheckMenuItem("Show Skeleton Panel");
     this.menuShowLeft.setSelected(!this.leftCollapsed);
-    this.menuShowLeft.setOnAction(e -> this.setLeftCollapsed(!this.menuShowLeft.isSelected()));
+    this.menuShowLeft.setOnAction(e -> {
+      this.leftChosenByUser = true;
+      this.leftAutoCollapsed = false;
+      this.setLeftCollapsed(!this.menuShowLeft.isSelected());
+    });
     this.menuShowRight = new CheckMenuItem("Show Inspector Panel");
     this.menuShowRight.setSelected(!this.rightCollapsed);
     this.menuShowRight.setOnAction(e -> this.setRightCollapsed(!this.menuShowRight.isSelected()));
@@ -6565,7 +7004,9 @@ public final class PoseStudioView {
     }
     final MenuItem mResetLayout = new MenuItem("Reset Layout");
     mResetLayout.setOnAction(e -> this.resetLayout());
-    viewMenu.getItems().addAll(this.menuShowLeft, this.menuShowRight, this.menuShowTimeline, new SeparatorMenuItem(), camMenu, new SeparatorMenuItem(), mResetLayout);
+    final MenuItem mMessages = new MenuItem("Recent Messages...");
+    mMessages.setOnAction(e -> this.showRecentMessages());
+    viewMenu.getItems().addAll(this.menuShowLeft, this.menuShowRight, this.menuShowTimeline, new SeparatorMenuItem(), camMenu, new SeparatorMenuItem(), mResetLayout, mMessages);
     if(this.rig.imported) {
       final MenuItem mDiagnostics = new MenuItem("Open Diagnostics");
       mDiagnostics.setOnAction(e -> {
@@ -6657,7 +7098,7 @@ public final class PoseStudioView {
       this.timelineCollapsedExplicit = collapsed;
     }
     if(!this.timelineCollapsed && !this.verticalSplit.getDividers().isEmpty()) {
-      this.savedTimelineDivider = this.verticalSplit.getDividers().get(0).getPosition();
+      this.rememberTimelineDivider();
     }
     this.timelineCollapsed = collapsed;
     if(this.timelineBodyScroll != null) {
@@ -6665,7 +7106,11 @@ public final class PoseStudioView {
       this.timelineBodyScroll.setManaged(!collapsed);
     }
     if(!this.verticalSplit.getDividers().isEmpty()) {
-      this.verticalSplit.setDividerPosition(0, collapsed ? 0.94 : this.savedTimelineDivider);
+      if(!collapsed && !this.timelineAuto) {
+        this.verticalSplit.setDividerPosition(0, this.savedTimelineDivider);
+      } else {
+        this.fitTimeline();
+      }
     }
     this.btnToggleTimeline.setText(collapsed ? "▲ Timeline" : "▼ Timeline");
     if(this.menuShowTimeline != null) this.menuShowTimeline.setSelected(!collapsed);
@@ -6676,21 +7121,28 @@ public final class PoseStudioView {
       return;
     }
     this.timelineCollapsedExplicit = prefs.timelineCollapsedExplicit;
-    this.setLeftCollapsed(prefs.leftCollapsed);
+    this.leftAutoCollapsed = !prefs.leftCollapsed && this.root.getWidth() > 0 && this.root.getWidth() < NARROW_WIDTH;
+    this.leftChosenByUser = prefs.leftCollapsed;
+    this.setLeftCollapsed(prefs.leftCollapsed || this.leftAutoCollapsed);
     this.setRightCollapsed(prefs.rightCollapsed);
     final boolean wantTimelineCollapsed = prefs.timelineCollapsed && prefs.timelineCollapsedExplicit;
     this.setTimelineCollapsed(wantTimelineCollapsed, false);
     this.savedLeftDivider = prefs.leftDivider;
     this.savedRightDivider = prefs.rightDivider;
     this.savedTimelineDivider = prefs.timelineDivider;
+    this.timelineAuto = prefs.timelineAuto;
+    this.autoTimelinePosition = -1;
+    this.btnTimelineBlend.setSelected(prefs.blendingExpanded);
     if(!this.leftCollapsed) {
       this.horizontalSplit.setDividerPosition(0, this.savedLeftDivider);
     }
     if(!this.rightCollapsed) {
       this.horizontalSplit.setDividerPosition(this.horizontalSplit.getDividers().size() - 1, this.savedRightDivider);
     }
-    if(!this.timelineCollapsed) {
+    if(!this.timelineCollapsed && !this.timelineAuto) {
       this.verticalSplit.setDividerPosition(0, this.savedTimelineDivider);
+    } else {
+      this.fitTimeline();
     }
     if(this.rig.imported) {
       // Freshly mounted imported characters land on Imported Character unless the caller already had an imported-specific tab selected.
@@ -6728,18 +7180,37 @@ public final class PoseStudioView {
       this.savedRightDivider = this.horizontalSplit.getDividers().get(this.horizontalSplit.getDividers().size() - 1).getPosition();
     }
     if(!this.timelineCollapsed && !this.verticalSplit.getDividers().isEmpty()) {
-      this.savedTimelineDivider = this.verticalSplit.getDividers().get(0).getPosition();
+      this.rememberTimelineDivider();
     }
+    p.timelineAuto = this.timelineAuto;
+    p.blendingExpanded = this.btnTimelineBlend.isSelected();
     p.leftDivider = this.savedLeftDivider;
     p.rightDivider = this.savedRightDivider;
     p.timelineDivider = this.savedTimelineDivider;
-    p.leftCollapsed = this.leftCollapsed;
+    p.leftCollapsed = this.leftCollapsed && !this.leftAutoCollapsed;
     p.rightCollapsed = this.rightCollapsed;
     p.timelineCollapsed = this.timelineCollapsed;
     p.timelineCollapsedExplicit = this.timelineCollapsedExplicit;
     p.selectedTab = Math.max(0, this.inspectorTabs.getSelectionModel().getSelectedIndex());
     p.selectedTabId = this.selectedInspectorTab().name();
     return p;
+  }
+
+  /** Opens the Package tab, bringing the inspector back first if it was hidden. */
+  void showPackageTab() {
+    this.setRightCollapsed(false);
+    this.selectInspectorTab(InspectorTab.PACKAGE);
+  }
+
+  /** A divider that is no longer where the automatic height put it was dragged by the user, and is kept. */
+  private void rememberTimelineDivider() {
+    final double position = this.verticalSplit.getDividers().get(0).getPosition();
+    if(this.timelineAuto && this.autoTimelinePosition >= 0 && Math.abs(position - this.autoTimelinePosition) > 0.012) {
+      this.timelineAuto = false;
+    }
+    if(!this.timelineAuto) {
+      this.savedTimelineDivider = position;
+    }
   }
 
   public void resetLayout() {
@@ -6883,15 +7354,16 @@ public final class PoseStudioView {
     try {
       final boolean isWeapon = this.selected == WEAPON && this.weapon != null;
       this.moveSectionLabel.setText(isWeapon ? "Weapon position (cm)" : this.w("Pelvis position (cm)", "Character position (cm)"));
-      final float[] activePos = isWeapon ? this.pose.weaponPos : this.pose.rootOffset;
+      final StudioPose shown = this.drawnPose();   // so a held draft's numbers can be read and typed back
+      final float[] activePos = isWeapon ? shown.weaponPos : shown.rootOffset;
       for(int k = 0; k < 3; k++) {
         final double cm = Math.round(activePos[k] * 1000) / 10.0;
         this.moveSliders[k].setValue(cm);
         this.moveSpinners[k].getValueFactory().setValue(cm);
       }
-      this.groundBox.setSelected(this.pose.ground);
-      this.moveSliders[1].setDisable(!isWeapon && this.pose.ground);
-      this.moveSpinners[1].setDisable(!isWeapon && this.pose.ground);
+      this.groundBox.setSelected(shown.ground);
+      this.moveSliders[1].setDisable(!isWeapon && shown.ground);
+      this.moveSpinners[1].setDisable(!isWeapon && shown.ground);
       if(isWeapon) {
         this.jointLabel.setText("Weapon: " + this.weapon.name);
         for(int k = 0; k < 3; k++) {
@@ -6900,8 +7372,8 @@ public final class PoseStudioView {
           final SpinnerValueFactory.DoubleSpinnerValueFactory f = (SpinnerValueFactory.DoubleSpinnerValueFactory)this.spinners[k].getValueFactory();
           f.setMin(-180);
           f.setMax(180);
-          this.sliders[k].setValue(this.pose.weaponEuler[k]);
-          f.setValue(Math.round(this.pose.weaponEuler[k] * 10) / 10.0);
+          this.sliders[k].setValue(shown.weaponEuler[k]);
+          f.setValue(Math.round(shown.weaponEuler[k] * 10) / 10.0);
         }
         return;
       }
@@ -6909,7 +7381,7 @@ public final class PoseStudioView {
         this.jointLabel.setText("No joint selected");
         return;
       }
-      final float[] e = this.pose.euler[this.selected];
+      final float[] e = shown.euler[this.selected];
       final String mirrorName = this.rig.mirrorOf[this.selected] >= 0 && this.rig.mirrorOf[this.selected] != this.selected ? "   (mirror: " + this.rig.names[this.rig.mirrorOf[this.selected]] + ")" : "";
       this.jointLabel.setText(this.rig.names[this.selected] + mirrorName);
       for(int k = 0; k < 3; k++) {
@@ -7180,6 +7652,11 @@ public final class PoseStudioView {
       return;
     }
     this.commitPendingFadeEdits();
+    if(this.unverifiedDraftHere()) {
+      this.say(UNVERIFIED_DRAFT_MESSAGE);
+      this.notice(UNVERIFIED_DRAFT_MESSAGE);
+      return;
+    }
     if(this.scopeBox.getValue() == StudioCorrectionLayer.Scope.ROOT_TRANSLATION_ONLY && !this.clip.isBattle()) {
       this.say("Root translation only is for battle clips (a field correction already replays its root offset with the other scopes)");
       return;
@@ -7189,23 +7666,20 @@ public final class PoseStudioView {
       this.say(blocked);
       return;
     }
+    // A draft hidden at this position (Original preview) is what the user asked to keep, not the pose on screen.
+    if(!this.unsavedFrameEdits && this.retainedDraftAtPlayhead()) {
+      this.showFrameDraft(StudioPose.parsePoseFields(this.rig, this.retainedDraft), editedList(this.retainedDraft));
+    }
     this.forceUndoPoint();
-    this.clip.sample(this.playheadKeyPos, this.nativeSamplePose);
-    final StudioCorrectionLayer.CorrectiveKeyframe kf = this.correctionLayer.insertOrUpdate(
-      this.playheadKeyPos,
-      this.pose,
-      this.nativeSamplePose,
-      this.rig,
-      this.scopeBox.getValue(),
-      this.regionBox.getValue(),
-      this.selected
-    );
-    this.applyKeyWeaponMode(kf);
-    this.normaliseBattleKey(kf);
+    this.writeKeyAtPlayhead(this.selected);
+    this.pendingGesture = null;
     final boolean clearsDraft = this.unsavedFrameEdits || this.retainedDraftAtPlayhead();
     this.unsavedFrameEdits = false;
     if(clearsDraft) {
       this.retainedDraft = null;
+    }
+    if(this.previewMode == PreviewMode.NATIVE) {
+      this.applyPlayheadPose();
     }
     this.updateTimelineUi();
     this.say(String.format("Saved corrective keyframe at %.1f%s", this.playheadKeyPos, this.scopeBox.getValue() == StudioCorrectionLayer.Scope.ROOT_TRANSLATION_ONLY ? " (root translation only: no joint, no weapon)" : ""));
@@ -7215,15 +7689,93 @@ public final class PoseStudioView {
    * The weapon mode a key is stored with. A root-translation-only key authors no weapon, so it is stored as NATIVE (no hand-relative values): in the game a hand-relative key would fade the production
    * hand reach and re-aim the holder hand. Every other scope keeps the selected weapon mode as before.
    */
-  private void applyKeyWeaponMode(final StudioCorrectionLayer.CorrectiveKeyframe kf) {
+  private void applyKeyWeaponMode(final StudioCorrectionLayer.CorrectiveKeyframe kf, final StudioPose nativeAtKey) {
     if(this.scopeBox.getValue() == StudioCorrectionLayer.Scope.ROOT_TRANSLATION_ONLY && !kf.hasWeaponPos && !kf.hasWeaponRot) {
       kf.weaponAttachMode = StudioCorrectionLayer.WeaponAttachMode.NATIVE;
       return;
     }
-    kf.weaponAttachMode = this.weaponModeBox.getValue() != null ? this.weaponModeBox.getValue() : StudioCorrectionLayer.WeaponAttachMode.WORLD;
+    kf.weaponAttachMode = this.selectedWeaponMode();
     if(kf.weaponAttachMode == StudioCorrectionLayer.WeaponAttachMode.HAND_RELATIVE && this.weapon != null) {
-      kf.captureHandRelative(this.rig, this.weapon.handJoint);
+      if(this.fieldRoot()) {
+        // the hand is where the displayed root puts it, not at the stored displacement
+        final StudioCorrectionLayer.CorrectiveKeyframe scene = kf.copy();
+        for(int k = 0; k < 3; k++) {
+          scene.pose.rootOffset[k] += nativeAtKey.rootOffset[k];
+        }
+        scene.captureHandRelative(this.rig, this.weapon.handJoint);
+        kf.handRelPos = scene.handRelPos;
+        kf.handRelEuler = scene.handRelEuler;
+      } else {
+        kf.captureHandRelative(this.rig, this.weapon.handJoint);
+      }
     }
+  }
+
+  private StudioCorrectionLayer.WeaponAttachMode selectedWeaponMode() {
+    return this.weaponModeBox.getValue() != null ? this.weaponModeBox.getValue() : StudioCorrectionLayer.WeaponAttachMode.WORLD;
+  }
+
+  private static boolean authorsWeapon(final StudioCorrectionLayer.CorrectiveKeyframe kf) {
+    return kf.hasWeaponPos || kf.hasWeaponRot || kf.weaponAttachMode == StudioCorrectionLayer.WeaponAttachMode.HAND_RELATIVE;
+  }
+
+  /**
+   * Auto Key and K. The key is built from stored full-strength values with only the edited channels taken from the screen
+   * ({@link StudioKeyCompose}); a new key keeps the channels the correction already drives at this position.
+   */
+  private void writeKeyAtPlayhead(final int selectedForScope) {
+    final java.util.BitSet edited = this.editedChannels();
+    final StudioCorrectionLayer.CorrectiveKeyframe found = this.correctionLayer.findAt(this.playheadKeyPos, 0.05f);
+    final StudioCorrectionLayer.CorrectiveKeyframe existing = found == null ? null : found.copy();
+    final float at = existing != null ? existing.keyPos : this.playheadKeyPos;
+    final StudioPose nativeAtKey = new StudioPose(this.rig.jointCount);
+    this.clip.sample(at, nativeAtKey);
+    final StudioPose full = new StudioPose(this.rig.jointCount);
+    this.evaluatePreview(PreviewMode.CORRECTED, at, nativeAtKey, full, 1f);
+    this.clip.sample(this.playheadKeyPos, this.nativeSamplePose);
+    final StudioPose storage = StudioKeyCompose.compose(existing, StudioKeyCompose.toStored(full, nativeAtKey, this.fieldRoot()),
+      StudioKeyCompose.toStored(this.pose, this.nativeSamplePose, this.fieldRoot()), edited);
+    final StudioCorrectionLayer.CorrectiveKeyframe[] around = existing != null ? null : StudioKeyCompose.around(this.correctionLayer, this.playheadKeyPos);
+    final StudioCorrectionLayer.Scope scope = this.scopeBox.getValue();
+    final StudioCorrectionLayer.CorrectiveKeyframe kf = this.correctionLayer.insertOrUpdate(
+      this.playheadKeyPos, storage, nativeAtKey, this.rig, scope, this.regionBox.getValue(), selectedForScope);
+
+    if(around != null && scope != StudioCorrectionLayer.Scope.ROOT_TRANSLATION_ONLY && scope != StudioCorrectionLayer.Scope.WEAPON_ONLY) {
+      for(int j = 0; j < kf.activeJoints.length; j++) {
+        kf.activeJoints[j] |= around[0].activeJoints[j] || around[1].activeJoints[j];
+      }
+      kf.hasRootOffset |= around[0].hasRootOffset || around[1].hasRootOffset;
+      if(!this.clip.isBattle()) {
+        kf.hasWeaponPos |= around[0].hasWeaponPos || around[1].hasWeaponPos;
+        kf.hasWeaponRot |= around[0].hasWeaponRot || around[1].hasWeaponRot;
+      }
+    }
+
+    // An untouched weapon keeps what is stored (or what its neighbours drive); it is not captured again from the screen.
+    final boolean weaponEdited = this.touched.get(StudioKeyCompose.WEAPON_POS) || this.touched.get(StudioKeyCompose.WEAPON_ROT);
+    final boolean rootOnly = scope == StudioCorrectionLayer.Scope.ROOT_TRANSLATION_ONLY && !kf.hasWeaponPos && !kf.hasWeaponRot;
+    if(rootOnly || weaponEdited) {
+      this.applyKeyWeaponMode(kf, nativeAtKey);
+    } else if(existing != null) {
+      if(this.selectedWeaponMode() != existing.weaponAttachMode) {
+        this.applyKeyWeaponMode(kf, nativeAtKey);
+      }
+    } else if(around != null && (authorsWeapon(around[0]) || authorsWeapon(around[1]))) {
+      final boolean first = authorsWeapon(around[0]) && (!authorsWeapon(around[1]) || this.playheadKeyPos - around[0].keyPos < around[1].keyPos - this.playheadKeyPos);
+      final StudioCorrectionLayer.CorrectiveKeyframe near = first ? around[0] : around[1];
+      kf.weaponAttachMode = near.weaponAttachMode;
+      if(near.weaponAttachMode == StudioCorrectionLayer.WeaponAttachMode.HAND_RELATIVE) {
+        if(around[0].weaponAttachMode == around[1].weaponAttachMode) {
+          StudioKeyCompose.interpolateHandRelative(kf, around[0], around[1]);
+        } else {
+          kf.handRelPos = near.handRelPos.clone();
+          kf.handRelEuler = near.handRelEuler.clone();
+        }
+      }
+    } else {
+      this.applyKeyWeaponMode(kf, nativeAtKey);
+    }
+    this.normaliseBattleKey(kf);
   }
 
   /** Test hook: the Scope box value (the Scope: dropdown in the edit row). */
@@ -7604,9 +8156,9 @@ public final class PoseStudioView {
       return r;
     }
     return this.transact(l -> {
-      final StudioCorrectionLayer.CorrectiveKeyframe kf = l.insertOrUpdate(at, imp.composite(), base, this.rig, scope, this.regionBox.getValue(), this.selected);
-      this.applyKeyWeaponMode(kf);
-    this.normaliseBattleKey(kf);
+      final StudioCorrectionLayer.CorrectiveKeyframe kf = l.insertOrUpdate(at, StudioKeyCompose.toStored(imp.composite(), base, this.fieldRoot()), base, this.rig, scope, this.regionBox.getValue(), this.selected);
+      this.applyKeyWeaponMode(kf, base);
+      this.normaliseBattleKey(kf);
       return StudioKeyOps.Result.ok(String.format("Imported %s as a corrective key at %.1f (scope: %s)", label, at, scope.label), java.util.List.of(kf.keyPos), 1);
     }, true);
   }
@@ -7645,7 +8197,8 @@ public final class PoseStudioView {
     }
     this.forceUndoPoint();
     this.correctionLayer.removeAt(this.playheadKeyPos, 0.05f);
-    final boolean clearsDraft = this.unsavedFrameEdits || this.retainedDraftAtPlayhead();
+    // an unverified older draft goes only through Discard draft
+    final boolean clearsDraft = (this.unsavedFrameEdits || this.retainedDraftAtPlayhead()) && !unverified(this.retainedDraft);
     this.unsavedFrameEdits = false;
     if(clearsDraft) {
       this.retainedDraft = null;
@@ -7687,6 +8240,9 @@ public final class PoseStudioView {
     }
     this.setPlaying(false);
     final float exactPos = this.retainedDraft.get("key_pos").getAsFloat();
+    if(this.previewMode == PreviewMode.NATIVE) {
+      this.setPreviewMode(PreviewMode.BLENDED);   // Original preview hides drafts
+    }
     this.setPlayheadKeyPos(exactPos);
     this.say("Returned to retained frame draft at key " + formatDraftKeyPos(exactPos));
     return true;
@@ -7752,17 +8308,33 @@ public final class PoseStudioView {
     this.playheadKeyPos = Math.max(0f, Math.min(last, keyPos));
     this.unsavedFrameEdits = false;
     this.applyPlayheadPose();
-    if(this.retainedDraft != null && this.retainedDraft.get("key_pos").getAsFloat() == this.playheadKeyPos) {
-      this.showFrameDraft(StudioPose.parsePoseFields(this.rig, this.retainedDraft));
-      this.updateTimelineUi();
-    }
   }
 
-  private void showFrameDraft(final StudioPose draft) {
-    this.pose.set(draft);
+  private void showFrameDraft(final StudioPose draft, final com.google.gson.JsonArray edited) {
+    this.basis = null;
+    this.touched = new java.util.BitSet();
+    this.pose.set(this.basis().shown());
+    this.overlayDraft(draft, edited);
     this.captureActiveHandRelative();
+    this.shownPose = this.pose.copy();
     this.dirty = true;
     this.unsavedFrameEdits = true;
+  }
+
+  private static boolean samePose(final StudioPose a, final StudioPose b) {
+    if(a.ground != b.ground || !close(a.rootOffset, b.rootOffset, 1e-5f) || !close(a.weaponPos, b.weaponPos, 1e-5f) || !close(a.weaponEuler, b.weaponEuler, 1e-3f)) {
+      return false;
+    }
+    for(int j = 0; j < a.euler.length; j++) {
+      if(!close(a.euler[j], b.euler[j], 1e-3f)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean close(final float[] a, final float[] b, final float tolerance) {
+    return Math.abs(a[0] - b[0]) <= tolerance && Math.abs(a[1] - b[1]) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance;
   }
 
   private void applyPlayheadPose() {
@@ -7770,32 +8342,29 @@ public final class PoseStudioView {
       return;
     }
     this.parkFrameDraft();
+    this.basis = null;
+    this.touched = new java.util.BitSet();
+    this.pendingGesture = null;
     this.samplingClip = true;
     try {
       this.clip.sample(this.playheadKeyPos, this.nativeSamplePose);
-      final String hj = this.weapon != null ? this.weapon.handJoint : "RightHand";
-      if(this.previewMode == PreviewMode.NATIVE) {
-        this.pose.set(this.nativeSamplePose);
-      } else if(this.previewMode == PreviewMode.CORRECTED) {
-        this.correctionLayer.evaluate(this.playheadKeyPos, this.nativeSamplePose, this.pose, 1.0f, this.rig, hj);
-      } else {
-        final float w = this.correctionLayer.blendWeightAt(this.playheadKeyPos);
-        if(this.clip.isBattle() && ReplaySupport.of(this.rig, this.clip, this.weapon).root() && (this.weapon == null || !this.weapon.imported)) {
-          this.correctionLayer.evaluateBattle(this.playheadKeyPos, this.clip, this.nativeSamplePose, this.pose, w, this.rig, this.weapon);
-        } else if(!this.clip.isBattle() && this.rig.bindVersion == 3) {
-          this.correctionLayer.evaluateField(this.playheadKeyPos, this.nativeSamplePose, this.pose, w, this.rig, hj);
-        } else {
-          this.correctionLayer.evaluate(this.playheadKeyPos, this.nativeSamplePose, this.pose, w, this.rig, hj);
-        }
+      this.pose.set(this.basis().shown());
+      // Redrawing the frame a draft belongs to (preview or blend change) must keep showing the draft.
+      final boolean draftHere = !this.playing && this.previewMode != PreviewMode.NATIVE && this.retainedDraftAtPlayhead();
+      if(draftHere) {
+        // a held older draft lists no channels, so none of it reaches the working pose (see drawnPose)
+        this.overlayDraft(StudioPose.parsePoseFields(this.rig, this.retainedDraft), editedList(this.retainedDraft));
       }
       this.captureActiveHandRelative();
       this.markDirty();
+      this.unsavedFrameEdits = draftHere;
       if(this.ikMode && this.activeIkLimb != null) {
         this.initIkLimbFromPose(this.activeIkLimb);
       }
     } finally {
       this.samplingClip = false;
     }
+    this.shownPose = this.pose.copy();
     this.refreshControls();
     this.updateTimelineUi();
   }
@@ -8019,7 +8588,11 @@ public final class PoseStudioView {
     }
   }
 
-  private void tickPlayback(final long now) {
+  CheckBox blendRangeBoxForTest() {
+    return this.blendRangeBox;
+  }
+
+  void tickPlayback(final long now) {
     if(!this.playing || this.clip == null) {
       this.lastPlaybackNanos = 0;
       return;
@@ -8077,21 +8650,44 @@ public final class PoseStudioView {
     this.setPlayheadKeyPos(target);
   }
 
-  private void syncPoseToActiveKeyframe() {
+  private void syncPoseToActiveKeyframe(final boolean edited) {
     if(this.clip != null && !this.playing && !this.samplingClip) {
-      if(this.autoKeyBox.isSelected() && this.authoringBlocked() == null) {
-        this.clip.sample(this.playheadKeyPos, this.nativeSamplePose);
-        final StudioCorrectionLayer.CorrectiveKeyframe kf = this.correctionLayer.insertOrUpdate(
-          this.playheadKeyPos,
-          this.pose,
-          this.nativeSamplePose,
-          this.rig,
-          this.scopeBox.getValue(),
-          this.regionBox.getValue(),
-          this.selected
-        );
-        this.applyKeyWeaponMode(kf);
-        this.normaliseBattleKey(kf);
+      if(this.shownPose != null && samePose(this.pose, this.shownPose)) {
+        return;   // a display change, a click without movement: nothing was edited
+      }
+      final StudioPose before = this.shownPose;
+      final java.util.BitSet changed = before == null ? new java.util.BitSet() : StudioKeyCompose.differing(this.pose, before);
+      this.shownPose = this.pose.copy();
+      if(this.unverifiedDraftHere()) {
+        this.refuseEdit(before, UNVERIFIED_DRAFT_MESSAGE);
+        return;
+      }
+      if(this.previewMode == PreviewMode.NATIVE) {
+        // Editing over what Original preview hides would overwrite it.
+        final boolean hiddenDraft = !this.unsavedFrameEdits && this.retainedDraftAtPlayhead();
+        if(hiddenDraft || this.autoKeyBox.isSelected() && this.correctionLayer.findAt(this.playheadKeyPos, 0.05f) != null) {
+          this.applyPlayheadPose();
+          this.notice("Original preview shows the untouched animation, so this change was not applied. Switch Preview to Full Strength or Blended to edit "
+            + (hiddenDraft ? "your uncommitted draft." : "your correction here."));
+          return;
+        }
+      }
+      // A partly blended value cannot be stored as shown, so the whole edit is refused: never half of it.
+      if(changed.intersects(this.basis().locked())) {
+        this.refuseEdit(before, (this.previewMode == PreviewMode.NATIVE
+          ? "Original preview hides a correction on what you changed"
+          : "What you changed is showing a partly blended correction")
+          + ", so the change was not applied. Switch Preview to Full Strength to edit it.");
+        return;
+      }
+      this.touched.or(changed);
+      this.pendingGesture = null;
+      if(edited && this.autoKeyBox.isSelected() && this.authoringBlocked() == null) {
+        // Modified Joints marks the selection only when it was itself edited
+        final boolean selectionEdited = this.selected == WEAPON
+          ? this.touched.get(StudioKeyCompose.WEAPON_POS) || this.touched.get(StudioKeyCompose.WEAPON_ROT)
+          : this.selected >= 0 && this.touched.get(StudioKeyCompose.JOINTS + this.selected);
+        this.writeKeyAtPlayhead(selectionEdited ? this.selected : -1);
         final boolean clearsDraft = this.unsavedFrameEdits || this.retainedDraftAtPlayhead();
         this.unsavedFrameEdits = false;
         if(clearsDraft) {
@@ -8132,6 +8728,34 @@ public final class PoseStudioView {
     }
   }
 
+  /** Puts back the pose, contacts, weapon grips and undo/redo steps as they were before the edit, and says what to do instead. */
+  private void refuseEdit(final StudioPose before, final String message) {
+    this.editRefused = true;
+    if(before != null) {
+      this.pose.set(before);
+    }
+    final EditorSnapshot gesture = this.pendingGesture;
+    if(gesture != null && this.undo.peek() == gesture) {
+      this.undo.pop();
+      this.redo.clear();
+      this.redo.addAll(this.pendingRedo);
+      this.contacts.set(gesture.contacts());
+      this.weaponConstraint.set(gesture.constraint());
+      this.lastEditNanos = 0;
+    }
+    this.pendingGesture = null;
+    this.captureActiveHandRelative();
+    this.shownPose = this.pose.copy();
+    this.dirty = true;
+    if(this.ikMode && this.activeIkLimb != null) {
+      this.initIkLimbFromPose(this.activeIkLimb);
+    }
+    this.refreshControls();
+    this.refreshWeaponConstraintControls();
+    this.say(message);
+    this.notice(message);
+  }
+
   private void updateTimelineUi() {
     if(!this.playing && !this.samplingClip) {
       this.refreshDocumentTitle();
@@ -8150,8 +8774,11 @@ public final class PoseStudioView {
     this.rangeStartSpin.setDisable(!multi);
     this.rangeEndSpin.setDisable(!multi);
     this.zoomSlider.setDisable(!multi);
-    this.btnSaveAnim.setDisable(!hasClip);
+    // Save needs a file to write to; until then Save As is the way (Ctrl+S opens it too).
+    this.btnSaveAnim.setDisable(!hasClip || this.currentProjectFile == null);
+    this.menuSave.setDisable(!hasClip || this.currentProjectFile == null);
     this.btnSaveAs.setDisable(!hasClip);
+    this.menuSaveAs.setDisable(!hasClip);
     this.btnExportCorr.setDisable(!hasClip);
     this.btnResetNative.setDisable(!hasClip);
     this.weaponModeBox.setDisable(!hasClip || this.weapon == null);
@@ -8173,7 +8800,9 @@ public final class PoseStudioView {
     this.btnPlay.setText(this.playing ? "Pause" : "Play");
 
     if(this.unsavedFrameEdits) {
-      this.unsavedLabel.setText("Frame draft at key " + formatDraftKeyPos(this.playheadKeyPos) + " · " + this.btnInsertKey.getText() + " (K)");
+      this.unsavedLabel.setText(unverified(this.retainedDraft)
+        ? "Older draft at key " + formatDraftKeyPos(this.playheadKeyPos) + ": view only, cannot be added as a correction"
+        : "Frame draft at key " + formatDraftKeyPos(this.playheadKeyPos) + " · " + this.btnInsertKey.getText() + " (K)");
       showNode(this.btnReturnToDraft, false);
       showNode(this.btnDiscardDraft, true);
     } else if(this.hasRetainedDraftAway()) {
@@ -8364,6 +8993,9 @@ public final class PoseStudioView {
       this.autosave.stop();
       this.clearRecovery();
       this.say("Saved project " + target.toAbsolutePath());
+      if(this.importedPanel != null && !this.correctionLayer.keyframes.isEmpty()) {
+        this.importedPanel.savedCorrection(this.clip);
+      }
       this.updateTimelineUi();
       return true;
     } catch(final IOException | RuntimeException e) {
@@ -8419,7 +9051,7 @@ public final class PoseStudioView {
     final FileChooser fc = new FileChooser();
     fc.setTitle("Save Animation Project As");
     fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio Project (*.animproj.json)", "*.animproj.json"));
-    fc.setInitialFileName(this.currentProjectFile != null ? this.currentProjectFile.getFileName().toString() : this.rig.character + ".animproj.json");
+    fc.setInitialFileName(this.suggestedProjectName());
     final Path dir = this.currentProjectFile != null && this.currentProjectFile.toAbsolutePath().getParent() != null ? this.currentProjectFile.toAbsolutePath().getParent() : this.saveDir;
     if(Files.isDirectory(dir)) fc.setInitialDirectory(dir.toFile());
     final java.io.File chosen = fc.showSaveDialog(this.root.getScene() != null ? this.root.getScene().getWindow() : null);
@@ -8580,7 +9212,7 @@ public final class PoseStudioView {
       this.selectionAnchor = null;
       this.setPlayheadKeyPos(candidate.draft() == null ? 0 : candidate.draft().key());
       if(candidate.draft() != null) {
-        this.showFrameDraft(candidate.draft().pose());
+        this.restoreProjectDraft(candidate.draft());
       }
       if(recovery) {
         this.document.saved(null);
@@ -8593,6 +9225,10 @@ public final class PoseStudioView {
       this.say((recovery ? "Recovered session. Use Save As to write a project. " : "Loaded project ") + candidate.source().getFileName() + ", " + this.correctionLayer.keyframes.size() + " key(s)"
         + (res.clipFile() != null ? "; baseline selector linked to " + res.clipFile().getFileName() : "; baseline selector unavailable")
         + (res.notes().isEmpty() ? "" : " (" + String.join("; ", res.notes()) + ")"));
+      if(unverified(this.retainedDraft)) {
+        this.say(UNVERIFIED_DRAFT_MESSAGE);
+        this.notice(UNVERIFIED_DRAFT_MESSAGE);
+      }
   }
 
   private com.google.gson.JsonObject projectDocument() {
@@ -8752,7 +9388,7 @@ public final class PoseStudioView {
         view.document.saved(null);
         view.updateTimelineUi();
         view.autosave.playFromStart();
-        view.say("Imported " + file.getFileName() + " into a new project (" + reference.label() + "). Use Save Project to keep editing it later.");
+        view.say("Imported " + file.getFileName() + " into a new project (" + reference.label() + "). Use Save As to keep editing it later.");
       });
       return true;
     } catch(final Exception e) {
@@ -8771,7 +9407,7 @@ public final class PoseStudioView {
     }
     if(this.correctionLayer.keyframes.isEmpty()) {
       this.say("Nothing to export: there are no corrective keys");
-      final Alert none = mkAlert(Alert.AlertType.INFORMATION, "There are no corrective keys to export. Add or bake keys first.", ButtonType.OK);
+      final Alert none = mkAlert(Alert.AlertType.INFORMATION, "There are no corrective keys to export. Add or bake keys first." + this.uncommittedDraftNote(), ButtonType.OK);
       none.setHeaderText("Export Correction");
       none.showAndWait();
       return;
@@ -8835,18 +9471,14 @@ public final class PoseStudioView {
       return;
     }
     if(r != null) {
-      final boolean underActiveRoot = inCorrectionsDirectory(r.file(), configured);
-      final boolean activeDirectory = underActiveRoot && loadableCorrectionName(r.file());
-      final String activation = activeDirectory ? "This file is in the configured game corrections folder. Restart the compatible game to load it."
-        : underActiveRoot ? "The game requires the lowercase .animcorr.json extension. Rename this export before restarting the game."
-        : configured == null ? "No active game corrections folder is configured in Studio. Set one when launching Studio or move the file to the folder used by your game, then restart."
-        : "This file is outside the configured game corrections folder. Move it to " + configured + " and restart the game.";
+      final String activation = exportUseText(this.rig.imported, this.clip.isBattle(), r.file(), configured,
+        filenamePart(this.rig.imported ? this.rig.importedNativeCharacter : this.rig.character));
       final String affected = sharedAdditions.size() > 1 ? "\nApplies whenever the shared animation plays in " + String.join(", ", sharedAdditions) + "." : "";
       final ButtonType folder = new ButtonType("Open Folder");
       final Alert done = mkAlert(Alert.AlertType.INFORMATION,
         this.rig.character + " · " + this.friendlyClipName() + "\n" + r.file() + "\n\n" + activation + affected
-          + "\n\nUse Save Project to keep your editable work.", folder, ButtonType.OK);
-      this.say(activeDirectory ? "Game correction exported. Restart the game to load it." : "Game correction exported. " + activation);
+          + "\n\nUse Save or Save As to keep your editable work." + this.uncommittedDraftNote(), folder, ButtonType.OK);
+      this.say("Game correction exported. " + activation);
       done.setHeaderText("Game correction exported");
       if(done.showAndWait().orElse(ButtonType.OK) == folder) {
         try {
@@ -8856,6 +9488,59 @@ public final class PoseStudioView {
         }
       }
     }
+  }
+
+  /**
+   * What the user still has to do before the game uses an export. The game reads loose files for battle only, from the corrections folder
+   * and the game character's folder inside it ({@code character}); everything else goes through a package.
+   */
+  static String exportUseText(final boolean imported, final boolean battle, final Path file, final Path configured, final String character) {
+    final String packaged = "To use it in the game: in the Package tab, select it under Include Saved Corrections, build and activate the replacement package, then restart Play HD.";
+    if(!battle) {
+      return "The game does not load field corrections from a folder. " + (imported ? packaged : "A field correction reaches the game only inside a built and activated package.");
+    }
+    final Path parent = file.toAbsolutePath().normalize().getParent();
+    final Path root = configured == null ? null : configured.toAbsolutePath().normalize();
+    final boolean searched = root != null && (parent.equals(root) || parent.equals(root.resolve(character)));
+    if(imported && !searched) {
+      return "The game does not read the file from this folder. " + packaged;
+    }
+    if(root == null) {
+      return "No game corrections folder is configured in Studio. Move the file into the corrections folder of your game environment, then restart the game.";
+    }
+    if(!searched) {
+      return "The game does not look in this folder. Move the file to " + root + " and restart the game.";
+    }
+    if(!loadableCorrectionName(file)) {
+      return "The game requires the lowercase .animcorr.json extension. Rename this export before restarting the game.";
+    }
+    final Path off = root.resolveSibling("corrections.disabled");
+    if(Files.exists(off)) {
+      return "Loose corrections are turned off by " + off + ". Remove it, then restart the game.";
+    }
+    return "The game loads this battle correction from its corrections folder at the next launch"
+      + (imported ? " while the matching replacement is active, even though it is not in the package." : ". No package is needed.");
+  }
+
+  /** Empty unless a frame draft exists, which no export contains. */
+  String uncommittedDraftNote() {
+    final var draft = this.clip == null ? null : this.frameDraft();
+    return draft == null ? "" : "\n\nYour uncommitted draft at key " + formatDraftKeyPos(draft.get("key_pos").getAsFloat())
+      + (unverified(draft) ? " is not included. It is an older view-only draft and cannot be committed."
+        : " is not included. Return to it and press K to commit it, then export again.");
+  }
+
+  /** What Save As proposes: the open file's name, otherwise one naming the character, domain and native animation. */
+  String suggestedProjectName() {
+    return this.currentProjectFile != null ? this.currentProjectFile.getFileName().toString()
+      : projectFilename(this.rig.character, this.friendlyClipName(), this.clip);
+  }
+
+  static String projectFilename(final String character, final String animation, final StudioClip clip) {
+    final String domain = clip.isBattle() ? "battle" : "field";
+    final String described = correctionFilename("x", animation, clip);
+    final String rest = described.substring(2, described.length() - ".animcorr.json".length()).replaceFirst("^" + domain + "-", "");
+    return filenamePart(character.replaceFirst("^imported-character-", "")) + "-" + domain + "-" + rest + ".animproj.json";
   }
 
   static String correctionFilename(final String character, final String animation, final StudioClip clip) {
@@ -8904,16 +9589,24 @@ public final class PoseStudioView {
 
   private void confirmResetToNative() {
     if(this.clip == null) return;
-    final Alert alert = mkAlert(Alert.AlertType.CONFIRMATION, "Delete all " + this.correctionLayer.keyframes.size() + " corrective keyframe(s)? The loaded " + (this.clip.isProduction() ? "PRODUCTION" : "NATIVE") + " baseline stays loaded.", ButtonType.OK, ButtonType.CANCEL);
+    final Alert alert = mkAlert(Alert.AlertType.CONFIRMATION, "Delete all " + this.correctionLayer.keyframes.size() + " corrective keyframe(s)? The loaded " + (this.clip.isProduction() ? "PRODUCTION" : "NATIVE") + " baseline stays loaded."
+      + (unverified(this.retainedDraft) ? " Your older view-only draft is kept." : ""), ButtonType.OK, ButtonType.CANCEL);
     alert.setTitle("Clear All Keys");
     if(alert.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
-      this.forceUndoPoint();
-      this.correctionLayer.keyframes.clear();
-      this.unsavedFrameEdits = false;
-      this.retainedDraft = null;
-      this.applyPlayheadPose();
-      this.say("Cleared all corrective keys; the loaded " + (this.clip.isProduction() ? "PRODUCTION" : "NATIVE") + " baseline is unchanged");
+      this.clearAllKeys();
     }
+  }
+
+  /** Clear All Keys once confirmed. The question is about keys, so a held older draft stays: only Discard draft removes it. */
+  void clearAllKeys() {
+    this.forceUndoPoint();
+    this.correctionLayer.keyframes.clear();
+    this.unsavedFrameEdits = false;
+    if(!unverified(this.retainedDraft)) {
+      this.retainedDraft = null;
+    }
+    this.applyPlayheadPose();
+    this.say("Cleared all corrective keys; the loaded " + (this.clip.isProduction() ? "PRODUCTION" : "NATIVE") + " baseline is unchanged");
   }
 
   private void writeClipFile(final Path target, final boolean announce) {
@@ -8931,7 +9624,14 @@ public final class PoseStudioView {
     }
   }
 
+  /** The one writer of pose files: Save Pose, Export Pose Copy and the session's working pose. */
   private boolean writeFile(final Path target, final boolean announce) {
+    if(this.clip != null && this.unverifiedDraftHere()) {
+      // the screen shows the held draft, which must not leave as an ordinary pose, and writing anything else would mislead
+      this.say(UNVERIFIED_POSE_FILE_MESSAGE);
+      this.notice(UNVERIFIED_POSE_FILE_MESSAGE);
+      return false;
+    }
     try {
       final boolean saved = target.equals(this.savedFile);
       final boolean working = target.equals(this.workingFile);
@@ -8974,7 +9674,39 @@ public final class PoseStudioView {
     }
   }
 
-  private void say(final String text) {
+  String recentMessagesText() {
+    return this.recentMessages.isEmpty() ? "No messages yet." : String.join("\n\n", this.recentMessages);
+  }
+
+  private void showRecentMessages() {
+    final javafx.scene.control.TextArea text = new javafx.scene.control.TextArea(this.recentMessagesText());
+    text.setEditable(false);
+    text.setWrapText(true);
+    text.setPrefSize(640, 360);
+    final Alert box = mkAlert(Alert.AlertType.INFORMATION, "", ButtonType.CLOSE);
+    box.initOwner(this.documentWindow());
+    box.setTitle("Recent Messages");
+    box.setHeaderText("Recent messages, newest first");
+    box.getDialogPane().setContent(text);
+    box.setResizable(true);
+    box.show();
+  }
+
+  /** While the Package tab is on screen, re-reads what a running game has drawn: a first draw, a replacement or an exit. */
+  private void pollGameStatus(final long now) {
+    if(this.packagePanel == null || now - this.lastGameStatusCheck < 2_000_000_000L) {
+      return;
+    }
+    this.lastGameStatusCheck = now;
+    final var selected = this.inspectorTabs.getSelectionModel().getSelectedItem();
+    final Window window = this.documentWindow();
+    if(!this.rightCollapsed && selected != null && selected.getUserData() == InspectorTab.PACKAGE
+        && window != null && window.isShowing() && !(window instanceof javafx.stage.Stage stage && stage.isIconified())) {
+      this.packagePanel.poll();
+    }
+  }
+
+  void say(final String text) {
     this.status.setText(text);
     if(text != null && (text.contains("refused") || text.startsWith("Nothing adjusted") || text.startsWith("No corrective keys") || text.contains("no corrective key selected"))) {
       this.notice(text);
@@ -9083,6 +9815,9 @@ public final class PoseStudioView {
         for(final StudioClip.Keyframe kf : this.clip.keyframes) {
           kf.pose.ground = !preserveY;
         }
+      }
+      if(this.shownPose != null) {
+        this.shownPose.ground = !preserveY;   // a display setting, not a pose edit
       }
       this.markDirty();
       this.say(preserveY ? "Battle root Y preserved (grounding off)" : "Floor grounding enabled");

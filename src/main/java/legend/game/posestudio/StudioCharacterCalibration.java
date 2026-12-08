@@ -32,7 +32,12 @@ import java.util.Set;
  * the caller asks for the documented stray-vertex cleanup, which is then listed edit by edit. Nothing here touches the source GLB, the game, or any production file.
  */
 public final class StudioCharacterCalibration {
-  public static final String VERSION = "12B.1-2";
+  /**
+   * 12B.1-4: the optional torn-skin repair keeps vertices that share a position on identical skin (seam-aware, M5-F.2C); 12B.1-3 and earlier repaired each vertex on its own, which opened cracks along
+   * texture seams. A character calibrated earlier with the repair is flagged and recalibrated. 12B.1-3: limb-bone roll referenced to the model's own forward axis (M5-F.2B); 12B.1-2 and earlier used
+   * a fixed +Z.
+   */
+  public static final String VERSION = "12B.1-4";
   public static final String STATUS_TEXT = "Studio-only calibrated preview of an imported character. Not part of the game: no game file was written or changed.";
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeSpecialFloatingPointValues().create();
   /** role to the role of its child end point (CHAINS of the accepted scripts). */
@@ -40,9 +45,19 @@ public final class StudioCharacterCalibration {
 
   /** Choices the caller makes explicitly. */
   /** Whether to repair skin weights that tear in the original animations: never, or always. */
-  public enum RepairMode { OFF, ON }
+  public enum RepairMode {
+    OFF,
+    /** The seam-aware smoothing repair (M5-F.2C). */
+    ON,
+    /** The constrained optimizer (Weight Optimizer V2): optional, reversible, never the default. */
+    OPTIMIZER
+  }
 
-  public record Options(boolean strayCleanup, RepairMode repair) {
+  public record Options(boolean strayCleanup, RepairMode repair, boolean normalizeWeights) {
+    public Options(final boolean strayCleanup, final RepairMode repair) {
+      this(strayCleanup, repair, false);
+    }
+
     public Options(final boolean strayCleanup) {
       this(strayCleanup, RepairMode.OFF);
     }
@@ -74,6 +89,7 @@ public final class StudioCharacterCalibration {
     public final List<WeightEdit> weightEdits = new ArrayList<>();
     public int tornEdges;
     public double maxWeightSumError;
+    public int normalizedVertices;
     public boolean strayCleanupApplied;
     /** The torn-skin repair: whether it ran and was applied, the measurements around it and its edits (relative to the weights after the optional stray cleanup). */
     public boolean repairApplied;
@@ -82,6 +98,15 @@ public final class StudioCharacterCalibration {
     public Tearing tearAfter;
     public final List<WeightEdit> repairEdits = new ArrayList<>();
     public String repairReason = "";
+    /** M5-F.2C: how the repair treated coincident (seam) vertices ("seam-aware") and the seam measurements around it; null when the repair did not run. */
+    public String repairMethod = "";
+    /** Weight Optimizer V2: what the optimizer did (parameters, region, cap exception, certified gap, acceptance); null unless the mode was OPTIMIZER. */
+    public StudioWeightOptimizer.Report optimizerReport;
+    public SeamStats seamBefore;
+    public SeamStats seamAfter;
+    /** Shared-position groups and how many of them carry diverging skin in the weights the rig finally uses (always measured; cheap). */
+    public int seamSharedGroups;
+    public int seamDivergingGroups;
     public String sourceSha256;
 
     public boolean ok() {
@@ -95,8 +120,32 @@ public final class StudioCharacterCalibration {
     return m.pivots[j];
   }
 
+  /** The imported model's own axes from its skeleton: lateral (left arm minus right arm), up (neck minus hips, made orthogonal to lateral) and forward (lateral x up). */
+  static double[][] modelAxes(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map) {
+    final int[] anchors = map.anchors;
+    final double[] lateral = Mat3.normalized(Mat3.sub(pivot(m, anchors[StudioCharacterMapper.LEFT_ARM]), pivot(m, anchors[StudioCharacterMapper.RIGHT_ARM])));
+    double[] up = Mat3.sub(pivot(m, anchors[StudioCharacterMapper.NECK]), pivot(m, anchors[StudioCharacterMapper.HIPS]));
+    up = Mat3.normalized(Mat3.sub(up, Mat3.mulS(lateral, Mat3.dot(up, lateral))));
+    return new double[][] {lateral, up, Mat3.cross(lateral, up)};
+  }
+
   /** Computes the calibration. Returns a result with blockers when it cannot be calibrated; never throws for a data problem. */
   public static Result calibrate(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Options opt) {
+    return calibrate(m, map, profile, ref, opt, null, null);
+  }
+
+  /**
+   * The same calibration with an optional progress callback and cancellation for the optimizer (V3). The comparison preview calls this so that the skin it shows is produced by exactly the code path
+   * that Accept uses; a cancelled optimizer leaves the weights as they were ({@code repairReason} says why).
+   */
+  static Result calibrate(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Options opt,
+                          final StudioWeightOptimizer.Progress progress, final java.util.function.BooleanSupplier cancel) {
+    return calibrate(m, map, profile, ref, opt, progress, cancel, null);
+  }
+
+  /** With {@code recorded} the repair step publishes that already computed repair instead of solving; it must have been computed from exactly the same skin. */
+  static Result calibrate(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Options opt,
+                          final StudioWeightOptimizer.Progress progress, final java.util.function.BooleanSupplier cancel, final RepairRecord recorded) {
     final Result r = new Result();
     r.sourceSha256 = m.sha256;
     if(!map.accepted()) {
@@ -109,15 +158,15 @@ public final class StudioCharacterCalibration {
     }
     final int n = m.jointCount;
     final int[] anchors = map.anchors;
-    final double[] lateral0 = Mat3.sub(pivot(m, anchors[StudioCharacterMapper.LEFT_ARM]), pivot(m, anchors[StudioCharacterMapper.RIGHT_ARM]));
-    final double[] lateral = Mat3.normalized(lateral0);
-    double[] up = Mat3.sub(pivot(m, anchors[StudioCharacterMapper.NECK]), pivot(m, anchors[StudioCharacterMapper.HIPS]));
-    up = Mat3.normalized(Mat3.sub(up, Mat3.mulS(lateral, Mat3.dot(up, lateral))));
+    final double[][] modelAxes = modelAxes(m, map);
+    final double[] lateral = modelAxes[0];
+    final double[] up = modelAxes[1];
     if(up[1] < 0.985) {
       r.issues.add(new Issue("NOT_Y_UP", String.format(Locale.ROOT, "The model is not upright along +Y in its own coordinates (the body's up direction is %.1f degrees from +Y). The accepted scale rule measures the height along +Y; apply the rotation in your 3D tool and export again.", Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, up[1]))))), true));
       return r;
     }
-    final double[] basis = Mat3.columns(lateral, up, Mat3.cross(lateral, up));
+    final double[] forward = modelAxes[2];
+    final double[] basis = Mat3.columns(lateral, up, forward);
     final double[] axes = Mat3.mul(Mat3.diag(1, -1, -1), Mat3.transpose(basis));
     r.axes = axes;
 
@@ -226,7 +275,9 @@ public final class StudioCharacterCalibration {
           r.issues.add(new Issue("BONE_LENGTH", "The " + StudioCharacterMapper.ROLES[role] + " bone has no length (imported or native).", true));
           return r;
         }
-        final double[] sf = Mat3.frame(d, new double[] {0, 0, 1});
+        // The roll of a limb bone is referenced to the imported model's own forward axis (lateral x up, the same axes that orient the rigid roles), which the native reference forward (-Z)
+        // corresponds to. Version 12B.1-2 and earlier used a fixed +Z, which is only the forward axis of a model that faces +Z.
+        final double[] sf = Mat3.frame(d, forward);
         final double[] tf = Mat3.frame(end, Mat3.mulVec(Mat3.transpose(R[pr]), new double[] {0, 0, -1}));
         final double stretch = Mat3.norm(end) / Mat3.norm(d);
         linears[role] = Mat3.mul(Mat3.mul(tf, Mat3.diag(stretch, scale, scale)), Mat3.transpose(sf));
@@ -280,18 +331,41 @@ public final class StudioCharacterCalibration {
       applyStrayCleanup(m, map, r);
     }
     if(opt.repair() != RepairMode.OFF) {
-      applyRepair(m, map, profile, ref, r, opt.repair());
+      if(recorded == null) {
+        applyRepair(m, map, profile, ref, r, opt.repair(), progress, cancel);
+      } else if(!replayRepair(r, opt.repair(), recorded)) {
+        r.issues.add(new Issue("REPAIR_REPLAY", "The saved repair does not belong to this skin. Compare again.", true));
+        return r;
+      }
     }
     for(int v = 0; v < m.vertexCount; v++) {
       double s = 0;
       for(int k = 0; k < 4; k++) {
         s += r.weights[v * 4 + k];
       }
+      if(opt.normalizeWeights() && Math.abs(s - 1) > StudioCharacterGlb.WEIGHT_SUM_WARN) {
+        if(!Double.isFinite(s) || Math.abs(s - 1) > StudioCharacterGlb.WEIGHT_SUM_ERROR) {
+          r.issues.add(new Issue("WEIGHT_NORMALIZATION", "Derived weights are outside the safe normalization tolerance at vertex " + v + ".", true));
+          return r;
+        }
+        final double sum = s;
+        s = 0;
+        for(int k = 0; k < 4; k++) {
+          final int index = v * 4 + k;
+          r.weights[index] = (float)(r.weights[index] / sum);
+          s += r.weights[index];
+        }
+        r.normalizedVertices++;
+      }
       r.maxWeightSumError = Math.max(r.maxWeightSumError, Math.abs(s - 1));
     }
-    if(r.maxWeightSumError > 1e-6) {
-      r.issues.add(new Issue("WEIGHT_SUM_RUNTIME", String.format(Locale.ROOT, "Skin weights sum to 1 only within %.1e. The Studio preview works, but the game's runtime loader would require 1e-6; nothing is normalised here.", r.maxWeightSumError), false));
+    if(r.maxWeightSumError > StudioCharacterGlb.WEIGHT_SUM_WARN) {
+      r.issues.add(new Issue("WEIGHT_SUM_RUNTIME", String.format(Locale.ROOT, "Skin weights sum to 1 only within %.1e. The runtime requires 1e-6.", r.maxWeightSumError), opt.normalizeWeights()));
     }
+
+    final StudioSeamGroups seams = StudioSeamGroups.of(m);
+    r.seamSharedGroups = seams.sharedGroups;
+    r.seamDivergingGroups = seams.divergingGroups(r.joints, r.weights);
 
     // ground: the lowest point of the imported body at the reference pose sits on the native floor
     final double[][] mapping = new double[n][];
@@ -352,7 +426,9 @@ public final class StudioCharacterCalibration {
     b.addProperty("scale", r.scale);
     b.add("root_target", vec(r.rootTarget));
     b.add("native_hips_reference", vec(r.hipsReference));
-    b.addProperty("intent", "Battle: native part rotations drive the imported skeleton (source proportions and weights preserved); Studio-only calibrated preview (Phase 12B.1).");
+    b.addProperty("intent", StudioNativeProfiles.isField(profile)
+      ? "Field: native part rotations drive the imported skeleton (source proportions and weights preserved); Studio-only calibrated preview."
+      : "Battle: native part rotations drive the imported skeleton (source proportions and weights preserved); Studio-only calibrated preview (Phase 12B.1).");
     b.addProperty("native_fingerprint", ref.fingerprint);
     b.addProperty("native_body_height", r.nativeBodyHeight);
     if(profile.weapon().hasProp() && !profile.weapon().family().equals("bow")) {
@@ -387,6 +463,13 @@ public final class StudioCharacterCalibration {
   public record Tearing(int tornEdges, int worstKeyEdges, double longest, int keys) { }
 
   /**
+   * M5-F.2C: seams of the mesh. {@code groups} are distinct positions, {@code sharedGroups} those held by several vertices (texture or normal seams), {@code divergingGroups} those whose members
+   * carry different skin weights, {@code openGroups} those whose members drift apart under pose in the measured keys (more than 1e-4 of the native body height) and {@code worstGap} the largest
+   * such drift in native units.
+   */
+  public record SeamStats(int groups, int sharedGroups, int divergingGroups, int openGroups, double worstGap, int keys) { }
+
+  /**
    * Measures skin tearing with the accepted preparation's own criterion ({@code repair_weights.py}: posed length more than twice the rest length and longer than a minimum, in any pose of the
    * original clips). The minimum is 1.2 percent of the native body height (1 unit for the 80-unit field models the criterion was written for). This is a measurement for the user and for the next
    * phase; it changes nothing.
@@ -400,27 +483,117 @@ public final class StudioCharacterCalibration {
    * Runs the torn-skin repair on the result's weights when the mode asks for it. The clips measured are every original clip offered for the character (the seven standard clips and its retail
    * Additions), because a pose that tears in an Addition is as visible as one in the idle. Records the decision either way.
    */
-  static void applyRepair(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Result r,
-                          final RepairMode mode) {
-    final List<StudioNativeReference.NativeClip> clips = new ArrayList<>(ref.calibrationClips);
-    for(final StudioNativeClips.ClipSpec spec : StudioNativeClips.available(profile, ref.filesDir)) {
-      if(spec.type().equals("addition_hit")) {
-        try {
-          clips.add(StudioNativeReference.readClip(spec.file(), profile.nativeParts()));
-        } catch(final IOException | RuntimeException e) {
-          // an unreadable Addition file is simply not measured
+  static StudioTearMeter repairMeter(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Result r) {
+    return new StudioTearMeter(m, map, profile, r, measuredClips(profile, ref).stream().map(MeasuredClip::clip).filter(java.util.Objects::nonNull).toList());
+  }
+
+  /** One clip of the tear meter's list, in the meter's order. {@code clip} is null for a catalogued clip the meter leaves out, and {@code problem} then says why. */
+  record MeasuredClip(String id, String sha256, String problem, StudioNativeReference.NativeClip clip) { }
+
+  /**
+   * The clips the tear meter measures (the calibration clips, then every usable retail Addition clip) together with the ones it leaves out, so that a cached comparison can tell when
+   * availability or content changes. A missing or unreadable Addition file is not measured.
+   */
+  static List<MeasuredClip> measuredClips(final StudioNativeProfiles.Profile profile, final StudioNativeReference ref) {
+    final List<MeasuredClip> out = new ArrayList<>();
+    for(final StudioNativeReference.NativeClip clip : ref.calibrationClips) {
+      out.add(new MeasuredClip(clip.name, clip.sha256, "", clip));
+    }
+    if(StudioNativeProfiles.isField(profile)) {
+      return out;
+    }
+    for(final StudioNativeClips.ClipSpec spec : StudioNativeClips.additionCatalogue(profile, ref.filesDir)) {
+      final String id = spec.drgnDir() + "/" + spec.slot();
+      String sha = "";
+      try {
+        if(!Files.isRegularFile(spec.file())) {
+          out.add(new MeasuredClip(id, sha, "missing", null));
+          continue;
+        }
+        sha = StudioCharacterGlb.sha256(Files.readAllBytes(spec.file()));
+        if(!StudioNativeClips.matches(spec.file(), profile.nativeParts())) {
+          out.add(new MeasuredClip(id, sha, "not a clip of this model", null));
+          continue;
+        }
+        out.add(new MeasuredClip(id, sha, "", StudioNativeReference.readClip(spec.file(), profile.nativeParts())));
+      } catch(final IOException | RuntimeException e) {
+        out.add(new MeasuredClip(id, sha, "unreadable", null));
+      }
+    }
+    return out;
+  }
+
+  /** How often each solver has run in this process: evidence that publishing a previewed skin does not solve again. */
+  static final java.util.concurrent.atomic.AtomicInteger OPTIMIZER_SOLVES = new java.util.concurrent.atomic.AtomicInteger();
+  static final java.util.concurrent.atomic.AtomicInteger SEAM_REPAIR_SOLVES = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** Everything the repair step put into a result, so that an already computed repair can be published without solving again. */
+  record RepairRecord(boolean applied, String method, String reason, StudioWeightRepair.Params params, Tearing tearBefore, Tearing tearAfter, SeamStats seamBefore, SeamStats seamAfter,
+                      List<WeightEdit> edits, StudioWeightOptimizer.Report report) {
+    static RepairRecord of(final Result r) {
+      return new RepairRecord(r.repairApplied, r.repairMethod, r.repairReason, r.repairParams, r.tearBefore, r.tearAfter, r.seamBefore, r.seamAfter, List.copyOf(r.repairEdits), r.optimizerReport);
+    }
+  }
+
+  /** Puts a recorded repair into the result, only if every edit starts from the weights the result has now. */
+  private static boolean replayRepair(final Result r, final RepairMode mode, final RepairRecord rec) {
+    if(!rec.method().equals(mode == RepairMode.OPTIMIZER ? "optimizer" : "seam-aware") || !rec.applied() && !rec.edits().isEmpty()) {
+      return false;
+    }
+    for(final WeightEdit e : rec.edits()) {
+      final int base = e.vertex() * 4;
+      if(e.vertex() < 0 || base + 4 > r.joints.length) {
+        return false;
+      }
+      for(int k = 0; k < 4; k++) {
+        if(r.joints[base + k] != e.oldJoints()[k] || Float.floatToIntBits(r.weights[base + k]) != Float.floatToIntBits(e.oldWeights()[k])) {
+          return false;
         }
       }
     }
-    final StudioTearMeter meter = new StudioTearMeter(m, map, profile, r, clips);
+    for(final WeightEdit e : rec.edits()) {
+      System.arraycopy(e.newJoints(), 0, r.joints, e.vertex() * 4, 4);
+      System.arraycopy(e.newWeights(), 0, r.weights, e.vertex() * 4, 4);
+    }
+    r.repairApplied = rec.applied();
+    r.repairMethod = rec.method();
+    r.repairReason = rec.reason();
+    r.repairParams = rec.params();
+    r.tearBefore = rec.tearBefore();
+    r.tearAfter = rec.tearAfter();
+    r.seamBefore = rec.seamBefore();
+    r.seamAfter = rec.seamAfter();
+    r.repairEdits.addAll(rec.edits());
+    r.optimizerReport = rec.report();
+    return true;
+  }
+
+  static void applyRepair(final StudioCharacterGlb.Model m, final StudioCharacterMapper.Mapping map, final StudioNativeProfiles.Profile profile, final StudioNativeReference ref, final Result r,
+                          final RepairMode mode, final StudioWeightOptimizer.Progress progress, final java.util.function.BooleanSupplier cancel) {
+    final StudioTearMeter meter = repairMeter(m, map, profile, ref, r);
     final StudioTearMeter.Measurement before = meter.measure(r.joints, r.weights);
     r.tearBefore = before.tearing();
     r.tearAfter = before.tearing();
-    final StudioWeightRepair.Outcome out = StudioWeightRepair.run(meter, m.jointCount, r.joints, r.weights);
+    final StudioWeightRepair.Outcome out;
+    if(mode == RepairMode.OPTIMIZER) {
+      OPTIMIZER_SOLVES.incrementAndGet();
+      final StudioWeightOptimizer.Run run =StudioWeightOptimizer.run(meter, m.jointCount, map.parents, r.joints, r.weights, StudioWeightOptimizer.DEFAULT, cancel, progress);
+      out = run.outcome();
+      r.optimizerReport = run.report();
+      r.repairMethod = "optimizer";
+    } else {
+      SEAM_REPAIR_SOLVES.incrementAndGet();
+      out = StudioWeightRepair.run(meter, m.jointCount, r.joints, r.weights);
+      r.repairMethod = "seam-aware";
+    }
     r.tearAfter = out.after();
     r.repairParams = out.params();
+    r.seamBefore = out.seamBefore();
+    r.seamAfter = out.seamAfter();
     if(!out.applied()) {
-      r.repairReason = "The repair did not lower the worst-pose tear count (" + before.tearing().worstKeyEdges() + "), so the weights were kept as they are.";
+      r.seamAfter = out.seamBefore();
+      r.repairReason = r.optimizerReport != null ? r.optimizerReport.reason()
+        : "The repair did not lower the worst-pose tear count (" + before.tearing().worstKeyEdges() + "), so the weights were kept as they are.";
       return;
     }
     System.arraycopy(out.joints(), 0, r.joints, 0, r.joints.length);
@@ -429,6 +602,19 @@ public final class StudioCharacterCalibration {
     r.repairApplied = true;
     r.repairReason = "Applied (" + "worst pose of the original animations: " + before.tearing().worstKeyEdges() + " torn edges before, " + out.after().worstKeyEdges() + " after; "
       + out.edits().size() + " vertices changed).";
+  }
+
+  static JsonObject seamJson(final SeamStats s) {
+    final JsonObject o = new JsonObject();
+    if(s != null) {
+      o.addProperty("positions", s.groups());
+      o.addProperty("shared_positions", s.sharedGroups());
+      o.addProperty("diverging_skin", s.divergingGroups());
+      o.addProperty("open_under_pose", s.openGroups());
+      o.addProperty("worst_gap", s.worstGap());
+      o.addProperty("keys", s.keys());
+    }
+    return o;
   }
 
   /** Joint positions at a pose (palette of prepare_lavitz_rig.py): chained pivot differences through the mapping times the one scale. */
@@ -618,10 +804,13 @@ public final class StudioCharacterCalibration {
     final JsonObject wd = new JsonObject();
     wd.addProperty("stray_cleanup_applied", r.strayCleanupApplied);
     wd.addProperty("edited_vertices", r.weightEdits.size());
+    if(r.normalizedVertices > 0) {
+      wd.addProperty("normalized_vertices", r.normalizedVertices);
+    }
     wd.addProperty("note", (r.strayCleanupApplied
       ? "Stray-vertex cleanup (edits): the listed vertices took the joint and weight slots of the nearest vertex that never refers to the stray root (the accepted pipeline's cleanup). "
       : "") + (r.repairApplied
-      ? "Torn-skin repair (torn_skin_repair): the weights around edges that stretch more than twice in the original animations were smoothed with the accepted preparation's method; every changed vertex is listed with its old and new skin. "
+      ? (r.optimizerReport != null ? "Torn-skin repair (torn_skin_repair, optional, optimizer): the weights around edges that stretch more than twice in the original animations were re-solved by a constrained optimizer over the points of the surface (nonnegative, sum to one, at most four joints, vertices that share a position keep identical skin); every changed vertex is listed with its old and new skin. " : "Torn-skin repair (torn_skin_repair, optional, seam-aware): the weights around edges that stretch more than twice in the original animations were smoothed over the points of the surface, so vertices that share a position keep identical skin; every changed vertex is listed with its old and new skin. ")
       : "") + (r.strayCleanupApplied || r.repairApplied
       ? "These are derivatives of the skin weights only: positions are untouched, nothing is deleted, the original GLB is unchanged."
       : "The model's original skin weights are used as stored."));
@@ -637,6 +826,8 @@ public final class StudioCharacterCalibration {
       edits.add(o);
     }
     wd.add("edits", edits);
+    wd.addProperty("shared_position_groups", r.seamSharedGroups);
+    wd.addProperty("shared_position_groups_with_diverging_skin", r.seamDivergingGroups);
     final JsonObject rep = new JsonObject();
     rep.addProperty("applied", r.repairApplied);
     rep.addProperty("reason", r.repairReason);
@@ -652,6 +843,40 @@ public final class StudioCharacterCalibration {
       rep.addProperty("iterations", r.repairParams.iterations());
     }
     rep.addProperty("edited_vertices", r.repairEdits.size());
+    if(!r.repairMethod.isEmpty()) {
+      rep.addProperty("method", r.repairMethod);
+    }
+    if(r.optimizerReport != null) {
+      final StudioWeightOptimizer.Report o = r.optimizerReport;
+      final JsonObject oj = new JsonObject();
+      oj.addProperty("state", o.state());
+      oj.addProperty("formulation", "regional convex QP per iterative-reweighting round: fidelity + graph-Laplacian smoothness + posed edge vectors over original animation keys; one weight vector per surface point over a fixed support; stretch band [lo, hi] x rest");
+      oj.addProperty("solver", "symmetric block Gauss-Seidel with an exact per-node simplex QP (primal active set), pure Java, deterministic; certificate: Frank-Wolfe gap");
+      oj.addProperty("alpha", o.params().alpha());
+      oj.addProperty("beta", o.params().beta());
+      oj.addProperty("gamma", o.params().gamma());
+      oj.addProperty("band_lo", o.params().lo());
+      oj.addProperty("band_hi", o.params().hi());
+      oj.addProperty("support_k", o.params().supportK());
+      oj.addProperty("training_poses", o.params().poses());
+      oj.addProperty("rounds", o.params().rounds());
+      oj.addProperty("hop_cap", o.params().hopCap());
+      oj.addProperty("cap_exception", o.params().capException());
+      oj.addProperty("region_rings", o.params().rings());
+      oj.addProperty("region_nodes", o.regionNodes());
+      oj.addProperty("cap_exception_nodes", o.exemptNodes());
+      oj.addProperty("nodes_beyond_cap_after", o.capViolationNodes());
+      oj.addProperty("collapsed_triangles_worst_before", o.collapsedBefore());
+      oj.addProperty("collapsed_triangles_worst_after", o.collapsedAfter());
+      oj.addProperty("final_round_fw_gap", o.fwGap());
+      oj.addProperty("reason", o.reason());
+      rep.add("optimizer", oj);
+    }
+    rep.add("seams_before", seamJson(r.seamBefore));
+    rep.add("seams_after", seamJson(r.seamAfter));
+    // reversibility: the skin of the source model, as the runtime would store it, is identified so that "keep the skin as exported" can be checked against it
+    rep.addProperty("source_weights_sha256", StudioCharacterGlb.sha256(weightsBin(m.vertexCount, m.jointCount, m.joints, m.weights)));
+    rep.addProperty("revert", "Recalibrate with the torn-skin repair off: the rig is rebuilt from the source model's own weights; every listed edit's old_joints/old_weights is the source skin.");
     final JsonArray redits = new JsonArray();
     for(final WeightEdit e : r.repairEdits) {
       final JsonObject o = new JsonObject();

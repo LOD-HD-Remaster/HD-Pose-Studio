@@ -25,6 +25,10 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
     this(sessionId, seq, engineId, engineIdStatus, domain, domainStatus, domainReason, sceneText, instances, receivedNanos, Game.UNKNOWN);
   }
 
+  public record ImportedTarget(String packageId, String sourceSha, String calibration, String nativeModelSha, int correctionVersion) {
+    static final ImportedTarget UNKNOWN = new ImportedTarget("", "", "", "", -1);
+  }
+
   /** One HD character in the game. {@code engineAnimIndex} is -1 when not reported. */
   public record Instance(
     String id, String character, int charId, int partyIndex, int rigVersion, String nativeFingerprint, int nativeParts,
@@ -33,7 +37,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
     String previewState, long previewSubmitted, long previewApplied, String previewOwner, long previewFrames, String previewClip,
     long targetGeneration, long previewRejected, String previewRejectionCode, String previewRequestOwner,
     String animName, String animKind, String animAdditionId, String animAdditionName, int animDrgnGroup, int animNativeSlot,
-    boolean activeCorrectionLoaded, String activeCorrectionName, String activeCorrectionSha256
+    boolean activeCorrectionLoaded, String activeCorrectionName, String activeCorrectionSha256, ImportedTarget importedTarget
   ) {
     /** The Phase 11A shape: no preview or authoritative animation identity information. */
     public Instance(
@@ -42,7 +46,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
       final boolean capJoints, final boolean capWeapon, final boolean capRoot, final boolean capGrounding, final String animationNameStatus, final String playbackStatus
     ) {
       this(id, character, charId, partyIndex, rigVersion, nativeFingerprint, nativeParts, clipFingerprint, keyCount, totalFrames, counter, subFrame, framesPerKey, keyPos, drawSerial, ageMs, engineAnimIndex, capJoints, capWeapon, capRoot, capGrounding,
-        animationNameStatus, playbackStatus, "unsupported", 0, 0, "", 0, "", 0, 0, "", "", "", "", "", "", -1, -1, false, "", "");
+        animationNameStatus, playbackStatus, "unsupported", 0, 0, "", 0, "", 0, 0, "", "", "", "", "", "", -1, -1, false, "", "", ImportedTarget.UNKNOWN);
     }
 
     /** The Phase 11B/11C shape: preview information without authoritative animation origin metadata. */
@@ -55,7 +59,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
     ) {
       this(id, character, charId, partyIndex, rigVersion, nativeFingerprint, nativeParts, clipFingerprint, keyCount, totalFrames, counter, subFrame, framesPerKey, keyPos, drawSerial, ageMs, engineAnimIndex, capJoints, capWeapon, capRoot, capGrounding,
         animationNameStatus, playbackStatus, previewState, previewSubmitted, previewApplied, previewOwner, previewFrames, previewClip, targetGeneration, previewRejected, previewRejectionCode, previewRequestOwner,
-        "", "", "", "", -1, -1, false, "", "");
+        "", "", "", "", -1, -1, false, "", "", ImportedTarget.UNKNOWN);
     }
 
     /** Backward-compatible constructor without active correction metadata. */
@@ -69,7 +73,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
     ) {
       this(id, character, charId, partyIndex, rigVersion, nativeFingerprint, nativeParts, clipFingerprint, keyCount, totalFrames, counter, subFrame, framesPerKey, keyPos, drawSerial, ageMs, engineAnimIndex, capJoints, capWeapon, capRoot, capGrounding,
         animationNameStatus, playbackStatus, previewState, previewSubmitted, previewApplied, previewOwner, previewFrames, previewClip, targetGeneration, previewRejected, previewRejectionCode, previewRequestOwner,
-        animName, animKind, animAdditionId, animAdditionName, animDrgnGroup, animNativeSlot, false, "", "");
+        animName, animKind, animAdditionId, animAdditionName, animDrgnGroup, animNativeSlot, false, "", "", ImportedTarget.UNKNOWN);
     }
   }
 
@@ -82,6 +86,7 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
       }
       final JsonObject o = e.getAsJsonObject();
       final JsonObject ch = obj(o, "character"), clip = obj(o, "clip"), t = obj(o, "timing"), cap = obj(o, "correction_capabilities"), anim = obj(o, "animation"), pv = obj(o, "preview"), ac = obj(o, "active_correction");
+      final JsonObject imported = obj(pv, "imported_target");
       list.add(new Instance(
         str(o, "instance_id", ""), str(ch, "name", "?"), (int)num(ch, "char_id", -1), (int)num(ch, "party_index", -1), (int)fieldNum(o, "rig_version", -1), fieldStr(o, "native_model_fingerprint", ""), (int)num(o, "native_parts", 0),
         str(clip, "fingerprint", ""), (int)num(clip, "key_count", 0), (int)num(clip, "total_frames", 0), (int)num(t, "counter", 0), (int)num(t, "sub_frame", 0), (int)num(t, "frames_per_key", 1), (float)num(t, "key_pos", 0), (long)num(t, "draw_serial", 0),
@@ -90,7 +95,9 @@ public record LiveSnapshot(String sessionId, long seq, String engineId, String e
         pv.has("state") ? str(pv, "state", "unsupported") : "unsupported", (long)num(pv, "submitted_revision", 0), (long)num(pv, "applied_revision", 0), str(pv, "owner", ""), (long)num(pv, "applied_frames", 0), str(pv, "armed_clip_fingerprint", ""),
         (long)num(pv, "target_generation", 0), (long)num(pv, "rejected_revision", 0), str(pv, "rejection_code", ""), str(pv, "request_owner", ""),
         fieldStr(anim, "name", ""), fieldStr(anim, "kind", ""), fieldStr(anim, "addition_id", ""), fieldStr(anim, "addition_name", ""), (int)fieldNum(anim, "drgn_group", -1), (int)fieldNum(anim, "studio_slot", -1),
-        bool(ac, "loaded"), str(ac, "name", ""), str(ac, "sha256", "")
+        bool(ac, "loaded"), str(ac, "name", ""), str(ac, "sha256", ""),
+        new ImportedTarget(str(imported, "package_id", ""), str(imported, "source_sha256", ""), str(imported, "calibration_fingerprint", ""),
+          str(imported, "native_model_sha256", ""), (int)num(imported, "correction_version", -1))
       ));
     }
     final JsonObject domain = obj(s, "domain"), scene = obj(s, "scene"), engine = obj(s, "engine_id");

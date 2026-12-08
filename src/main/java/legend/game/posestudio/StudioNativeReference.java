@@ -93,7 +93,19 @@ public final class StudioNativeReference {
   }
 
   public static Path nativeDir(final Path files, final StudioNativeProfiles.Profile p) {
+    final var fieldMeta = StudioNativeFieldProfiles.metaOf(p.id());
+    if(fieldMeta != null) {
+      return files.resolve(fieldMeta.archive());
+    }
     return files.resolve("characters").resolve(p.id()).resolve("models").resolve("combat");
+  }
+
+  public static Path modelPath(final Path files, final StudioNativeProfiles.Profile p) {
+    final var fieldMeta = StudioNativeFieldProfiles.metaOf(p.id());
+    if(fieldMeta != null) {
+      return files.resolve(p.nativeFile());
+    }
+    return nativeDir(files, p).resolve("32");
   }
 
   // ---- calibration specs ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -138,8 +150,12 @@ public final class StudioNativeReference {
 
   // ---- loading -------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-  /** Loads and verifies the native battle model and the calibration clips of one profile. */
+  /** Loads and verifies the native battle or standing field model and calibration clips of one profile. */
   public static StudioNativeReference load(final StudioNativeProfiles.Profile profile, final Path filesDir) throws IOException {
+    final var fieldMeta = StudioNativeFieldProfiles.metaOf(profile.id());
+    if(fieldMeta != null) {
+      return loadField(profile, fieldMeta, filesDir);
+    }
     final Spec spec = specOf(profile.id());
     if(spec == null) {
       throw new IOException("No calibration specification for " + profile.id());
@@ -166,6 +182,49 @@ public final class StudioNativeReference {
     for(final String c : spec.clips()) {
       final NativeClip clip = readClip(dir.resolve(c), profile.nativeParts());
       clip.name = "combat/" + c;
+      ref.calibrationClips.add(clip);
+    }
+    return ref;
+  }
+
+  private static StudioNativeReference loadField(final StudioNativeProfiles.Profile profile, final StudioNativeFieldProfiles.FieldMeta meta, final Path filesDir) throws IOException {
+    final NativeResourceFiles resources = new NativeResourceFiles(filesDir);
+    final Path modelFile = resources.path(profile.nativeFile());
+    if(!Files.isRegularFile(modelFile)) {
+      throw new IOException("The native field model of " + profile.displayName() + " was not found at " + modelFile + ". Point the Studio at the extracted game files (-Dposestudio.gameFiles).");
+    }
+    final byte[] bytes = resources.read(profile.nativeFile());
+    final String sha = StudioCharacterGlb.sha256(bytes);
+    if(!sha.equals(profile.nativeSha256())) {
+      throw new IOException("The native field model of " + profile.displayName() + " is not the one this profile was made for (SHA-256 " + sha.substring(0, 12) + " instead of " + profile.nativeSha256().substring(0, 12) + "). Calibration refused.");
+    }
+    final double[][][] verts = readModelVertices(bytes);
+    if(verts.length != profile.nativeParts()) {
+      throw new IOException("The native model has " + verts.length + " parts, the profile expects " + profile.nativeParts() + ".");
+    }
+    final String fp = fingerprint(verts);
+    if(!fp.equals(profile.nativeFingerprint())) {
+      throw new IOException("The native model's vertex fingerprint differs from the profile; calibration refused.");
+    }
+    final var members = resources.memberMap(meta.archive());
+    final List<String> clipLocators = new ArrayList<>();
+    final java.util.Set<String> seenLocators = new java.util.LinkedHashSet<>();
+    for(int slot = 0; slot < meta.animationSlots(); slot++) {
+      final int logical = meta.firstAnimationMember() + slot;
+      final String member = resources.member(meta.archive(), members, logical);
+      if(member == null) {
+        throw new IOException("Missing native field animation slot " + slot + " (member " + logical + ") in " + meta.archive());
+      }
+      if(seenLocators.add(member)) {
+        clipLocators.add(member);
+      }
+    }
+    final Spec fieldSpec = new Spec(profile.id(), meta.axesMode(), meta.heightParts(), List.copyOf(clipLocators), meta.archive());
+    final StudioNativeReference ref = new StudioNativeReference(profile, fieldSpec, filesDir, verts, sha, fp);
+    for(final String locator : clipLocators) {
+      final Path clipPath = resources.path(locator);
+      final NativeClip clip = readClip(clipPath, profile.nativeParts());
+      clip.name = locator;
       ref.calibrationClips.add(clip);
     }
     return ref;

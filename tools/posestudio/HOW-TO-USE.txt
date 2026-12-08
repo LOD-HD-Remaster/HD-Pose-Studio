@@ -1,38 +1,61 @@
-HD Pose Studio with Interactive Academy v25
+HD Pose Studio v0.3-beta with Interactive Academy v26
 
-Use Windows 11 or Windows 10 version 1903 or later, x64, with a JavaFX-compatible graphics driver and a default
-browser that opens local HTML. Unzip into a writable folder. Java is bundled.
-The app image is private and unsigned. Keep its app and runtime folders together.
+INSTALL
+  1. Unzip into a new, writable folder with a plain (ASCII) path. Do not unzip
+     over an older Studio, into Program Files, or into a game folder.
+  2. Extract the Studio Starter Assets ZIP into the folder that contains
+     "HD Pose Studio.exe", so that the library folder sits beside it.
+  3. Run "Launch Studio.cmd" and enter your extracted game files folder (the one
+     that contains SCUS_944.91). Importing a character, original animations and
+     packaging need it. "HD Pose Studio.exe", or an empty answer, opens Studio
+     for offline editing only.
 
-Before the first Studio launch, place a separately supplied Kongol field rig in
-library\AI_Models\Kongol\Field\Derivatives\runtime-rig-v3\ beside the EXE.
-The rig folder needs bind.json, native-weights.bin, mesh.trls and basecolor.png.
-Launch HD Pose Studio.exe. You can open Academy on its own at academy\index.html.
+Java is bundled. The app is not signed; Windows may ask you to confirm.
+docs\RELEASE_NOTES.md lists what was and was not checked in this beta.
 
-  HD Pose Studio.exe              Starts the editor
-  app\, runtime\                 Application and Java runtime
-  academy\index.html             Academy landing page, available offline
-  docs\USER_MANUAL.md             Interim manual used when Academy cannot open
-  library\AI_Models\              Separately supplied character rigs and weapons
-  library\pose-studio\outputs\battle-clips\<character>\
-                                  Separately supplied prepared battle clips
-  state\poses\kongol\             Saved poses, recovery and startup error log
-  state\.hd-pose-studio\          View and layout preferences
-  state\help\                     Local browser shortcuts created by Help
+PLAYING YOUR CHANGES
+  The game that uses your packages and corrections is a separate download, the
+  v0.3 companion runtime. Its README explains setup. In the Package tab choose
+  the companion's "state" folder when you activate a package.
+  Before you export corrections, choose File > Set Game Corrections Folder and
+  select a "corrections" folder inside that "state" folder (create it if
+  needed). Otherwise the Package list stays empty.
+  Importing a character and replacing it in the game are for Dart only.
 
-Keep asset masters outside the library. Some import and Explorer tools create
-workspace data under library. You can use an existing prepared rig or clip copy
-and choose a separate writable folder for Save Project As.
+HD NEEDS PLAYER v0.1.0-beta
+  HD characters in the companion come from an installed LOD HD Player
+  v0.1.0-beta. v0.1.1-beta and v0.1.2-beta are not accepted. Install v0.1.0-beta
+  alongside a newer Player (its installer needs PowerShell 7):
+    https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.0-beta
+  By default it installs to %LOCALAPPDATA%\Dart Remaster HD M3-2C. When the
+  companion's Setup asks, give it the "runtime" folder inside that.
 
-The Help menu's first item and F1 open the lesson for the current editor tab.
-Use Open the full user manual for the Academy landing page. If Academy reports
-a missing file, restore its full folder from the ZIP. If the browser cannot open
-Help, open academy\index.html directly or use the interim manual in docs.
+LIVE GAME
+  Start "Live Game.cmd" in the companion. In Studio set View to Advanced, open
+  the Live Game tab and expand "Live Game diagnostics". Enter the full path of
+  this file in the "Session file (optional)" box, press Enter, then choose
+  Connect. Studio does not find the game by itself.
+    %LOCALAPPDATA%\LOD HD Studio Companion\state\.launch\live-session.json
+  Type your real folder in place of %LOCALAPPDATA%.
 
-Select a joint and rotate it with the rings or sliders. Ctrl+Z undoes an edit.
-In a loaded animation, K adds a correction at the current frame. Ctrl+S saves
-the pose or project. Use Save Project As to choose a separate destination.
+WHERE THINGS GO
+  academy\index.html     The manual. Works offline. F1 opens the matching lesson.
+  docs\                  Release notes and a short fallback page.
+  library\               Character rigs, weapons, clips and imported characters.
+  state\                 Poses, projects, preferences and logs.
 
-This editor package supports prepared local rig and clip authoring. Native game
-asset extraction, native animation preparation, and Live Game integration
-require the separate development workflow and its prerequisites.
+Studio keeps its own data inside this folder. Files you save or export
+somewhere else, and packages you activate in a game's state folder, stay there.
+
+UPDATE
+  Unzip the new version into a new folder. Copy your work (state and library)
+  across after closing both versions. Keep the old folder until the new one
+  opens your projects.
+
+REMOVE
+  1. If you activated a replacement in a game, open the Package tab and choose
+     "Disable Replacement (Roll Back)" first.
+  2. Close Studio.
+  3. Copy out any projects or exports you want to keep.
+  4. Delete the Studio folder. No registry entries, services or shortcuts are
+     created by Studio.

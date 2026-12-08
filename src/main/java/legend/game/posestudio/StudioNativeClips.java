@@ -34,25 +34,170 @@ import java.util.List;
 public final class StudioNativeClips {
   public static final String ADDITIONS_RESOURCE = "/hdposestudio/native-battle-additions-v1.json";
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+  private static final List<Integer> COMMON_SLOTS = List.of(0, 1, 5, 10, 11, 14, 29);
+  private static final List<Integer> FIELD_COMMON_SLOTS = List.of(0, 1, 2);
+  /** Marker carried in {@link ClipSpec#additionId()} by clips of the sword-equipped field form (SECT/DRGN21.BIN/725/66, animations from member 67). */
+  public static final String FIELD_SWORD_FORM = "field-sword-form";
 
-  /** One clip the user can pick. */
-  public record ClipSpec(String label, String type, Path file, String additionId, int slot, String drgnDir) { }
+  /**
+   * One clip the user can pick. {@code form} and {@code content} are set for the whole-game field motions: the field family form that plays the motion and the SHA-256 of its animation file.
+   */
+  public record ClipSpec(String label, String type, Path file, String additionId, int slot, String drgnDir, String form, String content) {
+    public ClipSpec(final String label, final String type, final Path file, final String additionId, final int slot, final String drgnDir) {
+      this(label, type, file, additionId, slot, drgnDir, "", "");
+    }
+
+    boolean isLibraryMotion() {
+      return !this.content.isEmpty();
+    }
+
+    /** The field family form this clip is played by; empty for battle clips. */
+    String formId() {
+      if(!this.form.isEmpty()) {
+        return this.form;
+      }
+      return !this.isField() ? "" : this.isSwordForm() ? "sword" : "standing";
+    }
+
+    private boolean isField() {
+      return this.drgnDir.startsWith("SECT/");
+    }
+
+    boolean isSwordForm() {
+      return this.isField() && FIELD_SWORD_FORM.equals(this.additionId);
+    }
+
+    String group() {
+      if(this.isLibraryMotion()) {
+        return "Field model · " + StudioFieldLibrary.label(this.form);
+      }
+      if(this.isSwordForm()) {
+        return "Sword-equipped field animations";
+      }
+      if(this.isField()) {
+        return FIELD_COMMON_SLOTS.contains(this.slot) ? "Common field animations" : "Other native field animations";
+      }
+      if(!this.additionId.isBlank()) {
+        return "Additions · " + this.label.substring(0, this.label.lastIndexOf(" (Addition clip"));
+      }
+      return COMMON_SLOTS.contains(this.slot) ? "Common battle animations" : "Other native animations";
+    }
+
+    String resource() {
+      if(this.isLibraryMotion()) {
+        return this.drgnDir + "/" + this.file.getFileName();
+      }
+      if(this.isSwordForm()) {
+        return this.drgnDir + "/" + (this.slot + 67);
+      }
+      if(this.isField()) {
+        return this.drgnDir + "/" + (this.slot + 1);
+      }
+      return (this.drgnDir.isBlank() ? "combat" : this.drgnDir) + "/" + this.slot;
+    }
+
+    boolean isAlias() {
+      if(this.isLibraryMotion()) {
+        return false;
+      }
+      final int expectedMember = this.isSwordForm() ? this.slot + 67 : this.isField() ? this.slot + 1 : this.slot;
+      return !Integer.toString(expectedMember).equals(this.file.getFileName().toString());
+    }
+  }
 
   private StudioNativeClips() { }
 
   // ---- catalogue ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-  /** The standard battle clips of the character's own model folder (idle first) and the retail Addition clips whose files match the character model. */
+  /** The field family form a clip is played by, or null for battle clips and characters without a family. */
+  static legend.game.combat.hd.FieldFamilyCatalog.Form formOf(final ClipSpec spec, final StudioNativeProfiles.Profile profile) {
+    final var family = profile == null ? null : legend.game.combat.hd.FieldFamilyCatalog.forCharacter(profile.id());
+    return family == null ? null : family.form(spec.formId());
+  }
+
+  /** Number of native parts the clip's animation file animates. */
+  static int nativeParts(final ClipSpec spec, final StudioNativeProfiles.Profile profile) {
+    final var form = formOf(spec, profile);
+    return form == null ? profile.nativeParts() : form.parts();
+  }
+
+  /** The form's model in the user's game files, after checking that it is the qualified retail model. */
+  static Path verifiedFormModel(final StudioNativeProfiles.Profile profile, final legend.game.combat.hd.FieldFamilyCatalog.Form form, final Path files) throws IOException {
+    final var family = legend.game.combat.hd.FieldFamilyCatalog.forCharacter(profile.id());
+    if(family.swordFormId().equals(form.id())) {
+      StudioNativeFieldProfiles.verifySwordForm(profile.id(), files);
+    }
+    final Path model = new NativeResourceFiles(files).path(form.model());
+    final byte[] bytes = Files.readAllBytes(model);
+    if(!form.modelSha256().equals(StudioCharacterGlb.sha256(bytes))) {
+      throw new IOException("The native " + StudioFieldLibrary.label(form.id()) + " model is not the qualified retail model (SHA-256 differs).");
+    }
+    final double[][][] vertices = StudioNativeReference.readModelVertices(bytes);
+    if(vertices.length != form.parts() || !form.fingerprint().equals(StudioNativeReference.fingerprint(vertices))) {
+      throw new IOException("The native " + StudioFieldLibrary.label(form.id()) + " model's vertex fingerprint differs from the field family.");
+    }
+    return model;
+  }
+
+  /** The standard battle clips of the character's own model folder (idle first) and the retail Addition clips whose files match the character model, or standing field clips for field profiles. */
   public static List<ClipSpec> available(final StudioNativeProfiles.Profile profile, final Path files) {
     final List<ClipSpec> out = new ArrayList<>();
+    if(profile == null || files == null) {
+      return out;
+    }
+    final var fieldMeta = StudioNativeFieldProfiles.metaOf(profile.id());
+    if(fieldMeta != null) {
+      return availableField(profile, fieldMeta, files);
+    }
     final Path dir = StudioNativeReference.nativeDir(files, profile);
-    final List<String> standard = List.of("0", "1", "5", "10", "11", "14", "29");
-    for(final String c : standard) {
-      final Path f = dir.resolve(c);
-      if(matches(f, profile.nativeParts())) {
-        out.add(new ClipSpec(c.equals("0") ? "Idle (combat clip 0)" : "Standard battle clip " + c, c.equals("0") ? "idle" : "standard", f, "", Integer.parseInt(c), ""));
+    if("dart".equals(profile.id())) {
+      try {
+        verifyModel(dir.resolve("32"), profile);
+      } catch(final IOException unavailable) {
+        return out;
       }
     }
+    for(final int slot : COMMON_SLOTS) {
+      final Path f = dir.resolve(Integer.toString(slot));
+      if(matches(f, profile.nativeParts())) {
+        out.add(new ClipSpec(slot == 0 ? "Idle (combat clip 0)" : "Standard battle clip " + slot, slot == 0 ? "idle" : "standard", f, "", slot, ""));
+      }
+    }
+    for(final ClipSpec addition : additionCatalogue(profile, files)) {
+      if(matches(addition.file(), profile.nativeParts())) {
+        out.add(addition);
+      }
+    }
+    if("dart".equals(profile.id())) {
+      try {
+        final var resources = new NativeResourceFiles(files);
+        final String bank = "characters/dart/models/combat";
+        final var members = resources.memberMap(bank);
+        // The normal combat bank's animation slots precede model member 32.
+        for(int slot = 0; slot < 32; slot++) {
+          if(COMMON_SLOTS.contains(slot)) {
+            continue;
+          }
+          final String member = resources.member(bank, members, slot);
+          if(member != null) {
+            final Path file = resources.path(member);
+            if(matches(file, profile.nativeParts())) {
+              final String label = "Native battle clip " + slot
+                + (file.getFileName().toString().equals(Integer.toString(slot)) ? "" : " (alias of combat/" + file.getFileName() + ")");
+              out.add(new ClipSpec(label, "standard", file, "", slot, ""));
+            }
+          }
+        }
+      } catch(final IOException unavailable) {
+        // The directly verified common and Addition members remain available.
+      }
+    }
+    return out;
+  }
+
+  /** Every Addition clip the catalogue names for this character, whether or not its file is present or usable (so that what is left out can be recorded). */
+  static List<ClipSpec> additionCatalogue(final StudioNativeProfiles.Profile profile, final Path files) {
+    final List<ClipSpec> out = new ArrayList<>();
     try(InputStream in = StudioNativeClips.class.getResourceAsStream(ADDITIONS_RESOURCE)) {
       if(in != null) {
         final JsonObject root = JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
@@ -76,9 +221,7 @@ public final class StudioNativeClips {
             }
             for(final int slot : slots) {
               final Path f = files.resolve("SECT").resolve("DRGN0.BIN").resolve(String.valueOf(id)).resolve(String.valueOf(slot));
-              if(matches(f, profile.nativeParts())) {
-                out.add(new ClipSpec(a.get("name").getAsString() + " (Addition clip " + slot + ")", "addition_hit", f, a.get("name").getAsString().toLowerCase().replace(' ', '-'), slot, "DRGN0.BIN/" + id));
-              }
+              out.add(new ClipSpec(a.get("name").getAsString() + " (Addition clip " + slot + ")", "addition_hit", f, a.get("name").getAsString().toLowerCase().replace(' ', '-'), slot, "DRGN0.BIN/" + id));
             }
           }
         }
@@ -89,7 +232,105 @@ public final class StudioNativeClips {
     return out;
   }
 
-  private static boolean matches(final Path f, final int parts) {
+  /**
+   * {@link #available} plus, for a field character with a field family, every other motion the user's game files give to any of its native models. The entries of {@link #available} are unchanged and come
+   * first; a motion they already offer for a form is not listed again.
+   */
+  static List<ClipSpec> library(final StudioNativeProfiles.Profile profile, final Path files) {
+    final List<ClipSpec> out = new ArrayList<>(available(profile, files));
+    final var family = profile == null ? null : legend.game.combat.hd.FieldFamilyCatalog.forCharacter(profile.id());
+    if(family == null || out.isEmpty()) {
+      return out;
+    }
+    try {
+      final java.util.Set<String> listed = new java.util.HashSet<>();
+      for(final ClipSpec spec : out) {
+        listed.add(spec.formId() + ':' + StudioCharacterGlb.sha256(Files.readAllBytes(spec.file())));
+      }
+      for(final var motion : StudioFieldLibrary.of(family, files).motions()) {
+        if(listed.contains(motion.form() + ':' + motion.sha256())) {
+          continue;
+        }
+        final var use = motion.uses().getFirst();
+        final int cuts = motion.cuts().size();
+        final String label = StudioFieldLibrary.label(motion.form()) + " · motion " + motion.sha256().substring(0, 8) + " · slot " + use.slot() + " · " + cuts + (cuts == 1 ? " cut" : " cuts");
+        out.add(new ClipSpec(label, "field", motion.file(), "", use.slot(), use.bank(), motion.form(), motion.sha256()));
+      }
+    } catch(final IOException unavailable) {
+      StudioFailure.report("index the native field animations", unavailable, new String[] {"gameFiles=" + files});
+    }
+    return out;
+  }
+
+  private static List<ClipSpec> availableField(final StudioNativeProfiles.Profile profile, final StudioNativeFieldProfiles.FieldMeta meta, final Path files) {
+    final List<ClipSpec> out = new ArrayList<>();
+    try {
+      final var resources = new NativeResourceFiles(files);
+      verifyModel(resources.path(profile.nativeFile()), profile);
+      final String bank = meta.archive();
+      final var members = resources.memberMap(bank);
+      for(int slot = 0; slot < meta.animationSlots(); slot++) {
+        final int logical = meta.firstAnimationMember() + slot;
+        final String member = resources.member(bank, members, logical);
+        if(member == null) {
+          continue;
+        }
+        final Path file = resources.path(member);
+        if(matches(file, profile.nativeParts())) {
+          final String physical = file.getFileName().toString();
+          final boolean aliased = !Integer.toString(logical).equals(physical);
+          final String label = switch(slot) {
+            case 0 -> "Standing Idle";
+            case 1 -> "Walk";
+            case 2 -> "Run";
+            default -> "Field slot " + slot + (aliased ? " (alias of 725/" + physical + ")" : "");
+          };
+          final String type = slot == 0 ? "idle" : slot == 1 ? "walk" : slot == 2 ? "run" : "field";
+          out.add(new ClipSpec(label, type, file, "", slot, bank));
+        }
+      }
+      appendSwordForm(out, profile, resources, bank, members, files);
+    } catch(final IOException unavailable) {
+      return List.of();
+    }
+    return out;
+  }
+
+  /** Lists the sword-equipped form's animations only when the retail sword model and skeleton verify against the standing form. */
+  private static void appendSwordForm(final List<ClipSpec> out, final StudioNativeProfiles.Profile profile, final NativeResourceFiles resources, final String bank,
+                                      final java.util.Map<Integer, Integer> members, final Path files) throws IOException {
+    final var form = StudioNativeFieldProfiles.swordFormOf(profile.id());
+    if(form == null) {
+      return;
+    }
+    try {
+      StudioNativeFieldProfiles.verifySwordForm(profile.id(), files);
+    } catch(final IOException | RuntimeException unavailable) {
+      return;
+    }
+    for(int slot = 0; slot < form.animationSlots(); slot++) {
+      final int logical = form.firstAnimationMember() + slot;
+      final String member = resources.member(bank, members, logical);
+      if(member == null) {
+        continue;
+      }
+      final Path file = resources.path(member);
+      if(!matches(file, form.nativeParts())) {
+        continue;
+      }
+      final String physical = file.getFileName().toString();
+      final boolean aliased = !Integer.toString(logical).equals(physical);
+      final String name = switch(slot) {
+        case 0 -> "Standing Idle";
+        case 1 -> "Walk";
+        case 2 -> "Run";
+        default -> "Field slot " + slot + (aliased ? " (alias of 725/" + physical + ")" : "");
+      };
+      out.add(new ClipSpec("Sword · " + name, "field", file, FIELD_SWORD_FORM, slot, bank));
+    }
+  }
+
+  static boolean matches(final Path f, final int parts) {
     try {
       if(!Files.isRegularFile(f)) {
         return false;
@@ -97,6 +338,12 @@ public final class StudioNativeClips {
       return StudioNativeReference.readClip(f, parts).partCount == parts;
     } catch(final IOException | RuntimeException e) {
       return false;
+    }
+  }
+
+  private static void verifyModel(final Path model, final StudioNativeProfiles.Profile profile) throws IOException {
+    if(!profile.nativeSha256().equals(StudioCharacterGlb.sha256(Files.readAllBytes(model)))) {
+      throw new IOException("The extracted native model does not match the calibrated " + profile.displayName() + " battle profile.");
     }
   }
 
@@ -175,8 +422,20 @@ public final class StudioNativeClips {
     }
     final JsonArray keyframes = new JsonArray();
     final float fps = 15.0f;
+    // A form with extra native parts (the ax model) is read through its driver map; the fingerprint below still covers the whole native animation, which is what the game plays.
+    final var family = spec != null && spec.isField() ? legend.game.combat.hd.FieldFamilyCatalog.dart() : null;
+    final var form = family == null ? null : family.form(spec.formId());
     for(int k = 0; k < clip.keyCount(); k++) {
-      final short[][] key = clip.poses[k];
+      final short[][] nativeKey = clip.poses[k];
+      final short[][] key;
+      if(form == null || form.driverMap().isEmpty()) {
+        key = nativeKey;
+      } else {
+        key = new short[family.rigParts()][];
+        for(int part = 0; part < key.length; part++) {
+          key[part] = nativeKey[form.nativePart(part)];
+        }
+      }
       final double[][] nativeRot = new double[key.length][];
       for(int p = 0; p < key.length; p++) {
         nativeRot[p] = StudioNativeReference.rotation(key[p][0], key[p][1], key[p][2]);
@@ -209,7 +468,8 @@ public final class StudioNativeClips {
       final JsonObject pose = new JsonObject();
       pose.add("joints", joints);
       pose.add("root_offset_m", root);
-      pose.addProperty("ground", false);
+      final boolean fieldClip = spec != null && spec.isField() || rig.imported && !rig.isBattleRig;
+      pose.addProperty("ground", fieldClip);
       final JsonObject kf = new JsonObject();
       kf.addProperty("index", k);
       kf.addProperty("time_s", round4(k / fps));
@@ -219,7 +479,8 @@ public final class StudioNativeClips {
     final JsonObject o = new JsonObject();
     o.addProperty("version", 1);
     o.addProperty("format", "hd-pose-studio-clip");
-    o.addProperty("domain", "battle");
+    final boolean isField = spec != null && spec.isField() || rig.imported && !rig.isBattleRig;
+    o.addProperty("domain", isField ? "field" : "battle");
     o.addProperty("character", character);
     o.addProperty("source_sha256", rig.sourceSha);
     if(!rig.rigFingerprint.isEmpty()) {
@@ -233,7 +494,7 @@ public final class StudioNativeClips {
     o.addProperty("native_model_sha256", nativeModelSha);
     o.addProperty("rig_dir", rigDir.toAbsolutePath().normalize().toString());
     if(spec != null) {
-      if(!spec.type().isBlank()) {
+      if(!spec.type().isBlank() && !isField) {
         o.addProperty("battle_clip_type", spec.type());
       }
       if(!spec.additionId().isBlank()) {
@@ -243,7 +504,7 @@ public final class StudioNativeClips {
         o.addProperty("drgn_dir", spec.drgnDir());
       }
       if(spec.slot() >= 0) {
-        o.addProperty("battle_slot", spec.slot());
+        o.addProperty(isField ? "slot" : "battle_slot", spec.slot());
       }
     }
     o.addProperty("native_anim_file", spec != null ? spec.file().toString() : clip.name);
@@ -259,8 +520,19 @@ public final class StudioNativeClips {
     return o;
   }
 
+  /** Test hook: when set, clip generation and fingerprinting fail with this error (a missing program file is a LinkageError, not an Exception). */
+  static volatile java.util.function.Supplier<Error> faultForTest;
+
+  private static void checkFault() {
+    final var fault = faultForTest;
+    if(fault != null) {
+      throw fault.get();
+    }
+  }
+
   /** Same value the engine computes for the decoded keyframes ({@code BattleAnimationCorrection.fingerprint}), so a correction and the clip it was made on stay tied together. */
   public static String fingerprint(final StudioNativeReference.NativeClip clip) {
+    checkFault();
     try {
       final MessageDigest h = MessageDigest.getInstance("SHA-256");
       final ByteBuffer head = ByteBuffer.allocate(8);
@@ -288,13 +560,53 @@ public final class StudioNativeClips {
 
   /** Writes the clip into {@code clipsDir} (created if needed) and returns the file. */
   public static Path generate(final Path rigDir, final StudioRig rig, final ClipSpec spec, final StudioNativeProfiles.Profile profile, final Path files, final Path clipsDir, final String character) throws IOException {
-    final StudioNativeReference.NativeClip clip = StudioNativeReference.readClip(spec.file(), profile.nativeParts());
-    final Path modelFile = StudioNativeReference.nativeDir(files, profile).resolve("32");
-    final JsonObject json = toStudioClip(rigDir, rig, clip, spec, character, profile.nativeSha256(), modelFile);
+    checkFault();
+    final byte[] bytes = generatedBytes(rigDir, rig, spec, profile, files, character, null);
     Files.createDirectories(clipsDir);
-    final String name = (spec.additionId().isBlank() ? spec.type() + "-" + spec.slot() : spec.additionId() + "-" + spec.slot()).replaceAll("[^a-z0-9-]", "-");
-    final Path out = clipsDir.resolve(name + ".anim.json");
-    Files.writeString(out, GSON.toJson(json), StandardCharsets.UTF_8);
+    final Path out = clipsDir.resolve(generatedName(spec, bytes));
+    final var existing = AuthoringFile.read(out);
+    if(!java.util.Arrays.equals(existing.bytes(), bytes)) {
+      AuthoringFile.save(out, existing.revision(), bytes, saved -> StudioClip.parse(rig, new String(saved, StandardCharsets.UTF_8)));
+    }
     return out;
+  }
+
+  /** The start of a generated clip's file name; the rest is the hash of its content. */
+  static String generatedStem(final ClipSpec spec) {
+    if(spec.isLibraryMotion()) {
+      return "field-" + spec.form() + "-" + spec.content().substring(0, 12) + "-";
+    }
+    return (spec.additionId().isBlank() ? spec.type() + "-" + spec.slot() : spec.additionId() + "-" + spec.slot()).replaceAll("[^a-z0-9-]", "-") + "-";
+  }
+
+  static String generatedName(final ClipSpec spec, final byte[] bytes) {
+    return generatedStem(spec) + StudioCharacterGlb.sha256(bytes) + ".anim.json";
+  }
+
+  /**
+   * The exact content {@link #generate} writes. {@code recordedRigDir} replaces the rig folder named in the clip when the rig is read from somewhere else than where it will live (null: where it
+   * is read from).
+   */
+  static byte[] generatedBytes(final Path rigDir, final StudioRig rig, final ClipSpec spec, final StudioNativeProfiles.Profile profile, final Path files, final String character,
+                               final String recordedRigDir) throws IOException {
+    final StudioNativeReference.NativeClip clip = StudioNativeReference.readClip(spec.file(), nativeParts(spec, profile));
+    Path modelFile = StudioNativeReference.modelPath(files, profile);
+    String nativeSha = profile.nativeSha256();
+    if("dart".equals(profile.id()) || StudioNativeProfiles.isField(profile)) {
+      verifyModel(modelFile, profile);
+    }
+    final var form = formOf(spec, profile);
+    if(spec.isSwordForm() && form == null) {
+      throw new IOException("The profile has no sword-equipped field form.");
+    }
+    if(form != null && !form.modelSha256().equals(nativeSha)) {
+      modelFile = verifiedFormModel(profile, form, files);
+      nativeSha = form.modelSha256();
+    }
+    final JsonObject json = toStudioClip(rigDir, rig, clip, spec, character, nativeSha, modelFile);
+    if(recordedRigDir != null) {
+      json.addProperty("rig_dir", recordedRigDir);
+    }
+    return GSON.toJson(json).getBytes(StandardCharsets.UTF_8);
   }
 }

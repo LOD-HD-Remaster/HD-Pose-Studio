@@ -16,11 +16,17 @@ import legend.game.combat.hd.BattleCalibrationFingerprint;
 public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolean grounding, String note) {
   /** Eligibility for correction output is independent of which editing tools the Studio offers. */
   static String correctionProblem(final StudioRig rig, final StudioClip clip, final StudioWeapon weapon) {
-    if(rig.imported) {
-      return "This imported character is for Studio only. You can still edit and save it as a Studio project.";
+    if(rig.imported && !supportsImportedDartAny(rig)) {
+      return "Game replay requires a supported normal Dart battle or Dart field calibration. You can still edit and save a Studio project.";
     }
     if(weapon != null && weapon.imported) {
       return StudioProjectIO.IMPORTED_WEAPON_NO_EXPORT;
+    }
+    if(supportsImportedDart(rig) && weapon != null) {
+      return "Imported Dart replays body corrections with the native sword.";
+    }
+    if(supportsImportedDartField(rig) && weapon != null) {
+      return "Imported field Dart packages carry no weapon.";
     }
     if(clip == null) {
       return "Load an animation first.";
@@ -34,24 +40,37 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
 
   static String correctionIdentityProblem(final StudioRig rig, final StudioClip clip) {
     // Battle binds record the native part fingerprint used by the game, even when the rig folder has moved.
-    final String rigDomain = rig.nativeModelFingerprint.isEmpty() ? "field" : "battle";
+    final String rigDomain = rig.imported
+      ? (rig.isBattleRig ? "battle" : "field")
+      : (rig.nativeModelFingerprint.isEmpty() ? "field" : "battle");
     if(!rigDomain.equals(clip.domain)) {
       return "The animation domain does not match the loaded rig.";
     }
     if(!rig.character.equals(clip.character) || !rig.sourceSha.equals(clip.sourceSha)) {
       return "The animation does not identify the loaded character and source model.";
     }
-    final String nativeProblem = nativeModelProblem(clip.nativeModelSha, rig.nativeModelSha);
+    final String nativeProblem = nativeModelProblem(clip.nativeModelSha, familyFormAccepted(rig, clip.nativeModelSha) ? clip.nativeModelSha : rig.nativeModelSha);
     if(nativeProblem != null) {
       return nativeProblem;
     }
-    if(clip.isBattle() && !BattleCalibrationFingerprint.valid(clip.keyframeFingerprint)) {
-      return "The battle animation has no valid decoded keyframe fingerprint. Open a current export of the original animation for game replay.";
+    if(rig.imported && supportsImportedDartAny(rig)
+      && (!rig.rigFingerprint.equals(clip.importedRigFingerprint()) || !BattleCalibrationFingerprint.valid(clip.clipSha))) {
+      return "Open a native animation generated for this imported rig revision.";
+    }
+    if((clip.isBattle() || supportsImportedDartField(rig)) && !BattleCalibrationFingerprint.valid(clip.keyframeFingerprint)) {
+      return "The animation has no valid decoded keyframe fingerprint. Open a current export of the original animation for game replay.";
     }
     if(clip.totalFrames <= 0) {
       return "The animation has an invalid frame count.";
     }
     if(!clip.isBattle()) {
+      if(supportsImportedDartField(rig)) {
+        final String recorded = clip.calibrationFingerprint();
+        if(recorded == null || !BattleCalibrationFingerprint.valid(recorded) || !recorded.equals(rig.calibrationFingerprint)) {
+          return "This animation was authored for a different calibrated body or lacks a calibration fingerprint.";
+        }
+        return clip.slot < 0 ? "The imported field animation has no slot number." : null;
+      }
       if(clip.fieldActorSlot() >= 0 && (clip.cut < 0 || clip.scene < 0 || clip.slot < 0 || !BattleCalibrationFingerprint.valid(clip.clipSha))) {
         return "An actor-scoped field correction needs a cut, scene, animation slot and native animation hash.";
       }
@@ -89,6 +108,51 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
     return recorded.equals(rig.calibrationFingerprint) ? null : "This animation was authored for a different calibrated body.";
   }
 
+  static boolean supportsImportedDart(final StudioRig rig) {
+    if(!rig.imported || !rig.isBattleRig || !"dart".equals(rig.importedNativeCharacter) || rig.bindVersion != 3 || rig.jointCount < 40
+      || !BattleCalibrationFingerprint.valid(rig.rigFingerprint) || !BattleCalibrationFingerprint.valid(rig.calibrationFingerprint)) {
+      return false;
+    }
+    final var dart = StudioNativeProfiles.byId("dart");
+    return dart.nativeSha256().equals(rig.nativeModelSha) && dart.nativeFingerprint().equals(rig.nativeModelFingerprint);
+  }
+
+  static boolean supportsImportedDartField(final StudioRig rig) {
+    if(!rig.imported || rig.isBattleRig || !"dart-native".equals(rig.importedNativeCharacter) || rig.bindVersion != 3 || rig.jointCount < 40
+      || !BattleCalibrationFingerprint.valid(rig.rigFingerprint) || !BattleCalibrationFingerprint.valid(rig.calibrationFingerprint)) {
+      return false;
+    }
+    final var dartField = StudioNativeProfiles.byId("dart-native");
+    return dartField != null && dartField.nativeSha256().equals(rig.nativeModelSha) && dartField.nativeFingerprint().equals(rig.nativeModelFingerprint);
+  }
+
+  /** True when {@code nativeSha} is a native model of the field family that the calibration of this field rig serves. */
+  static boolean familyFormAccepted(final StudioRig rig, final String nativeSha) {
+    return supportsImportedDartField(rig) && legend.game.combat.hd.FieldFamilyCatalog.dart().formByModel(nativeSha) != null;
+  }
+
+  static boolean supportsImportedDartAny(final StudioRig rig) {
+    return supportsImportedDart(rig) || supportsImportedDartField(rig);
+  }
+
+  static String liveImportedProblem(final StudioRig rig, final StudioClip clip, final LiveSnapshot.Instance target) {
+    final var identity = target.importedTarget();
+    if(target.charId() != 0 || !"dart".equalsIgnoreCase(target.character()) || target.rigVersion() != 3 || target.targetGeneration() <= 0 || identity.packageId().isBlank()
+      || identity.correctionVersion() != StudioProjectIO.VERSION) {
+      return "The game must be drawing a verified imported Dart battle package with a compatible correction schema.";
+    }
+    if(!rig.sourceSha.equals(identity.sourceSha()) || !rig.calibrationFingerprint.equals(identity.calibration())) {
+      return "The game is drawing a different imported source or rig calibration.";
+    }
+    if(!rig.nativeModelFingerprint.equals(target.nativeFingerprint()) || !rig.nativeModelSha.equals(identity.nativeModelSha())) {
+      return "The game is drawing a different native Dart model.";
+    }
+    if(clip != null && (!clip.keyframeFingerprint.equals(target.clipFingerprint()) || clip.keyframeCount() != target.keyCount() || clip.totalFrames != target.totalFrames())) {
+      return "The game must be playing this native animation before previewing its correction.";
+    }
+    return null;
+  }
+
   static String nativeModelProblem(final String clipSha, final String rigSha) {
     if(!BattleCalibrationFingerprint.valid(clipSha)) {
       return "The animation has no valid native model hash.";
@@ -101,7 +165,13 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
 
   public static ReplaySupport of(final StudioRig rig, final StudioClip clip, final StudioWeapon weapon) {
     if(rig.imported) {
-      return new ReplaySupport(false, false, false, false, "This is an imported, Studio-only character: the game cannot use it, so corrections cannot be exported or previewed in the game. You can still pose it, play the original animations on it and save the project.");
+      if(supportsImportedDart(rig)) {
+        return new ReplaySupport(true, false, true, false, "Imported Dart · joint and root corrections. Live Game requires the matching imported body and native animation.");
+      }
+      if(supportsImportedDartField(rig)) {
+        return new ReplaySupport(true, false, true, true, "Imported Dart (Field) · joint, root and grounding corrections for Dart field packages.");
+      }
+      return new ReplaySupport(false, false, false, false, "Game replay is unavailable for this calibration. Studio project editing is available.");
     }
     final boolean battle = clip != null ? clip.isBattle() : false;
     if(!battle) {

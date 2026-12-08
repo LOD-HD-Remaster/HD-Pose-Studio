@@ -272,7 +272,7 @@ public final class StudioCharacterProfile {
   }
 
   private static Data compute(final StudioCharacterIntake.Intake in, final Path calibration) throws IOException {
-    final Path rigDir = calibration.resolve("battle").resolve("rig");
+    final Path rigDir = calibration.resolve(StudioCharacterIntake.calibrationDomainDir(in.profileId)).resolve("rig");
     final JsonObject man = JsonParser.parseString(Files.readString(rigDir.resolve("manifest.json"), StandardCharsets.UTF_8)).getAsJsonObject();
     final JsonObject imp = JsonParser.parseString(Files.readString(in.dir.resolve(StudioCharacterIntake.IMPORT_JSON), StandardCharsets.UTF_8)).getAsJsonObject();
     final JsonObject np = imp.getAsJsonObject("native_profile");
@@ -367,6 +367,7 @@ public final class StudioCharacterProfile {
     d.origin = origin;
     final Data old = read(in.dir);
     if(old != null) {
+      d.series = old.series;
       d.iteration = old.iteration;
       d.label = old.label;
       d.predecessor = old.predecessor;
@@ -550,7 +551,8 @@ public final class StudioCharacterProfile {
 
   /**
    * Recalibrates with the preferences recorded in the profile (or the calibration summary): the explicit action after {@link Status#RECALIBRATE}. The new calibration replaces the old rig;
-   * clips and corrections made for the old rig stop applying (their rig fingerprint no longer matches) and earlier diagnostic reports are kept as history for the old calibration.
+   * corrections made for the old rig stop applying (their rig fingerprint no longer matches) and earlier diagnostic reports are kept as history for the old calibration. When only the skin weights
+   * differ, animation links and files are taken over ({@link StudioClipCarryOver}).
    */
   public static StudioCharacterIntake.Calibrated recalibrate(final Path intakeDir, final Path gameFiles) throws IOException {
     return recalibrate(intakeDir, gameFiles, StudioCharacterIntake.calibrationRevision(intakeDir));
@@ -560,8 +562,21 @@ public final class StudioCharacterProfile {
     final StudioCharacterIntake.Intake in = StudioCharacterIntake.open(intakeDir);
     final Data old = read(in.dir);
     final boolean stray = old != null ? old.strayCleanup : in.strayCleanup;
-    final String mode = old != null ? old.repairMode : "ON";
-    return StudioCharacterIntake.calibrate(in.dir, gameFiles, stray, StudioCharacterCalibration.RepairMode.valueOf(mode), true, revision);
+    // M5-F.2C: the skin is kept as exported unless a repair was recorded
+    final String mode = old != null && old.repairMode != null && !old.repairMode.isEmpty() ? old.repairMode : "OFF";
+    return StudioCharacterIntake.calibrate(in.dir, gameFiles,
+      new StudioCharacterCalibration.Options(stray, StudioCharacterCalibration.RepairMode.valueOf(mode), in.normalizeWeights), true, revision);
+  }
+
+  /**
+   * M5-F.2C: switches the optional torn-skin repair of a calibrated character on or off and recalibrates with every other choice kept. Off rebuilds the rig from the source model's own skin
+   * weights, so the repair is fully reversible; the source GLB is never touched. Animation links are taken over; corrections made for the previous rig stop applying, as for any recalibration.
+   */
+  public static StudioCharacterIntake.Calibrated setRepair(final Path intakeDir, final Path gameFiles, final StudioCharacterCalibration.RepairMode mode) throws IOException {
+    final StudioCharacterIntake.Intake in = StudioCharacterIntake.open(intakeDir);
+    final Data old = read(in.dir);
+    final boolean stray = old != null ? old.strayCleanup : in.strayCleanup;
+    return StudioCharacterIntake.calibrate(in.dir, gameFiles, new StudioCharacterCalibration.Options(stray, mode, in.normalizeWeights), true, StudioCharacterIntake.calibrationRevision(in.dir));
   }
 
   /** A JSON array of the reason codes (diagnostic reports and logs). */

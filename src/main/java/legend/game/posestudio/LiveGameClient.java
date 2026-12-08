@@ -349,7 +349,7 @@ public final class LiveGameClient implements AutoCloseable {
 
   private record GameStep(int ticks) implements GameCommand { }
 
-  private record PreviewSet(String instanceId, long generation, String observedClip, long revision, String clipFingerprint, JsonObject payload) implements Command { }
+  private record PreviewSet(String instanceId, long generation, String observedClip, String importedPackageId, long revision, String clipFingerprint, JsonObject payload) implements Command { }
 
   private record PreviewRestore(String instanceId, long generation) implements Command { }
 
@@ -419,12 +419,12 @@ public final class LiveGameClient implements AutoCloseable {
   public synchronized boolean submitPreview(final String instanceId, final long revision, final String clipFingerprint, final JsonObject payload) {
     final LiveSnapshot snapshot = this.latest;
     final LiveSnapshot.Instance target = snapshot == null ? null : snapshot.find(instanceId);
-    return target == null ? this.offer(new PreviewSet(instanceId, 0, "", revision, clipFingerprint, payload.deepCopy()), snapshot)
+    return target == null ? this.offer(new PreviewSet(instanceId, 0, "", "", revision, clipFingerprint, payload.deepCopy()), snapshot)
       : this.submitPreview(snapshot, target, revision, clipFingerprint, payload);
   }
 
   boolean submitPreview(final LiveSnapshot snapshot, final LiveSnapshot.Instance target, final long revision, final String clipFingerprint, final JsonObject payload) {
-    return this.offer(new PreviewSet(target.id(), target.targetGeneration(), target.clipFingerprint(), revision, clipFingerprint, payload.deepCopy()), snapshot);
+    return this.offer(new PreviewSet(target.id(), target.targetGeneration(), target.clipFingerprint(), target.importedTarget().packageId(), revision, clipFingerprint, payload.deepCopy()), snapshot);
   }
 
   /** Queues "restore the production animation" for one game character. */
@@ -645,6 +645,9 @@ public final class LiveGameClient implements AutoCloseable {
       req.addProperty("instance_id", p.instanceId());
       req.addProperty("revision", p.revision());
       req.addProperty("clip_fingerprint", p.clipFingerprint());
+      if(!p.importedPackageId().isBlank()) {
+        req.addProperty("imported_package_id", p.importedPackageId());
+      }
       if(p.generation() > 0) {
         req.addProperty("target_generation", p.generation());
         req.addProperty("observed_clip_fingerprint", p.observedClip());

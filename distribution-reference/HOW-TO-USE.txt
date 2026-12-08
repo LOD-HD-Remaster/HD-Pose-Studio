@@ -1,12 +1,61 @@
-# HD Pose Studio v0.2-beta for Windows x64
+HD Pose Studio v0.3-beta with Interactive Academy v26
 
-1. Extract the Studio ZIP to a writable folder. Keep app and runtime beside the launcher. Bundled Java is supported when the Studio installation path is ASCII. Use Launch Studio.cmd for live inspection. If the folder path contains non-ASCII characters, the launcher asks for an external Windows x64 Java 25 installation and uses an ASCII TEMP folder for JavaFX libraries.
-2. Extract the previously published Studio Starter Assets ZIP into this folder so library sits beside Launch Studio.cmd. The starter rig opens the existing HD editor. Keep other prepared rigs and clips in your own library.
-3. For live inspection, extract the separate Studio Live Game v0.2-beta ZIP beside the HD Pose Studio folder and follow its README. Retain both folder names. Start the game with your own extracted NTSC-U files. The matching game and Studio checkpoints are 4ce74ecaf83ee7ff4cd1ce3cd144a8ef147dfd5f and 68e19c4194153770d7361cfb9defb1ed6c42908b. Player v0.1.1-beta serves a separate compatibility target.
-4. Run Launch Studio.cmd. Enter the extracted files folder and the Studio Live Game folder. For offline HD editing, leave those prompts blank.
-5. Use Live Game to connect. In Native Actor Explorer, select a supported actor instance to inspect its geometry, part hierarchy, textured preview and available reference animations. Use the bookmark and local export controls for offline reference.
+INSTALL
+  1. Unzip into a new, writable folder with a plain (ASCII) path. Do not unzip
+     over an older Studio, into Program Files, or into a game folder.
+  2. Extract the Studio Starter Assets ZIP into the folder that contains
+     "HD Pose Studio.exe", so that the library folder sits beside it.
+  3. Run "Launch Studio.cmd" and enter your extracted game files folder (the one
+     that contains SCUS_944.91). Importing a character, original animations and
+     packaging need it. "HD Pose Studio.exe", or an empty answer, opens Studio
+     for offline editing only.
 
-The Studio Starter Assets are available on the v0.1.0-beta Assets release.
-https://github.com/LOD-HD-Remaster/LOD-HD-Assets/releases/tag/v0.1.0-beta
+Java is bundled. The app is not signed; Windows may ask you to confirm.
+docs\RELEASE_NOTES.md lists what was and was not checked in this beta.
 
-Actor Explorer provides native references. Existing HD authoring workflows use compatible prepared rigs and clips. Keep original game files, session tokens and exported native references private.
+PLAYING YOUR CHANGES
+  The game that uses your packages and corrections is a separate download, the
+  v0.3 companion runtime. Its README explains setup. In the Package tab choose
+  the companion's "state" folder when you activate a package.
+  Before you export corrections, choose File > Set Game Corrections Folder and
+  select a "corrections" folder inside that "state" folder (create it if
+  needed). Otherwise the Package list stays empty.
+  Importing a character and replacing it in the game are for Dart only.
+
+HD NEEDS PLAYER v0.1.0-beta
+  HD characters in the companion come from an installed LOD HD Player
+  v0.1.0-beta. v0.1.1-beta and v0.1.2-beta are not accepted. Install v0.1.0-beta
+  alongside a newer Player (its installer needs PowerShell 7):
+    https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.0-beta
+  By default it installs to %LOCALAPPDATA%\Dart Remaster HD M3-2C. When the
+  companion's Setup asks, give it the "runtime" folder inside that.
+
+LIVE GAME
+  Start "Live Game.cmd" in the companion. In Studio set View to Advanced, open
+  the Live Game tab and expand "Live Game diagnostics". Enter the full path of
+  this file in the "Session file (optional)" box, press Enter, then choose
+  Connect. Studio does not find the game by itself.
+    %LOCALAPPDATA%\LOD HD Studio Companion\state\.launch\live-session.json
+  Type your real folder in place of %LOCALAPPDATA%.
+
+WHERE THINGS GO
+  academy\index.html     The manual. Works offline. F1 opens the matching lesson.
+  docs\                  Release notes and a short fallback page.
+  library\               Character rigs, weapons, clips and imported characters.
+  state\                 Poses, projects, preferences and logs.
+
+Studio keeps its own data inside this folder. Files you save or export
+somewhere else, and packages you activate in a game's state folder, stay there.
+
+UPDATE
+  Unzip the new version into a new folder. Copy your work (state and library)
+  across after closing both versions. Keep the old folder until the new one
+  opens your projects.
+
+REMOVE
+  1. If you activated a replacement in a game, open the Package tab and choose
+     "Disable Replacement (Roll Back)" first.
+  2. Close Studio.
+  3. Copy out any projects or exports you want to keep.
+  4. Delete the Studio folder. No registry entries, services or shortcuts are
+     created by Studio.

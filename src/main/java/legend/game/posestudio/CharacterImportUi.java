@@ -22,7 +22,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.control.cell.ComboBoxTableCell;
-import javafx.scene.layout.FlowPane;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -32,27 +32,24 @@ import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * File &gt; Import Custom Character: a five-step guided workflow (one step visible at a time).
- * <ol>
- * <li><b>Model:</b> choose the rigged GLB and the original character it replaces, validate it.</li>
- * <li><b>Skeleton:</b> review the automatic mapping, resolve open items, look at the rest-pose schematic, optionally save the validated intake.</li>
- * <li><b>Calibrate:</b> derive the calibration against the original character's native battle model and write the Studio-only rig into the intake (Phase 12B.1).</li>
- * <li><b>Preview:</b> open the textured, calibrated character in the Studio window with one of the ORIGINAL game animations.</li>
- * <li><b>Saved:</b> where the calibrated character is stored and how to open it again.</li>
- * </ol>
- * The logic is in {@link StudioCharacterGlb}, {@link StudioCharacterMapper}, {@link StudioNativeProfiles}, {@link StudioCharacterIntake}, {@link StudioCharacterCalibration} and
- * {@link StudioNativeClips}; this class only builds the window. Imported characters stay Studio-only: there is no game export, live preview or deployment path.
+ * Guided Studio intake and calibration for an imported character or a new revision.
  */
 final class CharacterImportUi {
-  static final String BANNER = "Imported characters are Studio-only: they can be calibrated and previewed here with the original game animations, but they cannot be exported to or used in the game.";
-  static final String[] STEP_TITLES = {"1 of 5: Choose the model and the original character", "2 of 5: Check the skeleton", "3 of 5: Calibrate", "4 of 5: Preview the original animations", "5 of 5: Saved"};
+  static final String BANNER = "Calibrate and edit imported characters in Studio. Dart battle and field corrections can be exported for a matching imported game package.";
+  static final String[] STEP_TITLES = {"1 of 4: Choose a GLB", "2 of 4: Assign a Native target", "3 of 4: Validate and calibrate", "4 of 4: Associate native animations"};
+  private static final StudioNativeProfiles.Profile DART = StudioNativeProfiles.byId("dart");
+  private static final StudioNativeProfiles.Profile DART_FIELD = StudioNativeProfiles.byId("dart-native");
 
   /** Row of the mapping table. */
   static final class Row {
@@ -71,6 +68,11 @@ final class CharacterImportUi {
   private final ExperienceMode mode;
   private final Path root;
   private final boolean asyncValidate;
+  private final StudioCharacterIntake.Intake predecessor;
+  private boolean rolesReused;
+  private boolean revisedMappingReviewed;
+  private NativeActorPreview.Reference targetReference;
+  private Path previewFiles;
   private Task<StudioCharacterGlb.Result> validation;
   /** Game files folder (native battle data); null when not found. */
   Path gameFiles = StudioNativeReference.locateGameFiles();
@@ -80,10 +82,16 @@ final class CharacterImportUi {
   record OpenRequest(Path rigDir, Path clip, String character) { }
 
   final TextField file = new TextField();
+  final Button browse = new Button("Browse...");
+  final Label dropZone = new Label("Drop one .glb file here");
+  final CheckBox emptyHanded = new CheckBox("The GLB contains no weapons or held props");
   final ComboBox<StudioNativeProfiles.Profile> profileBox = new ComboBox<>();
+  final Label targetStatus = new Label();
+  final NativeActorViewport targetPreview = new NativeActorViewport();
+  final CheckBox reviewMapping = new CheckBox("I reviewed the revised skeleton mapping");
   final Button validateButton = new Button("Validate model");
-  final Button saveButton = new Button("Save validated intake");
-  final Label statusBanner = new Label("Choose a model and the original character it replaces, then press Validate model.");
+  final Button saveButton = new Button("Save Without Calibrating");
+  final Label statusBanner = new Label("Choose a GLB and validate it.");
   final TextArea attention = new TextArea();
   final TextArea details = new TextArea();
   final VBox actions = new VBox(6);
@@ -95,20 +103,23 @@ final class CharacterImportUi {
   final Button back = new Button("Back");
   final Button next = new Button("Next");
   final StackPane stepStack = new StackPane();
-  final VBox[] steps = new VBox[5];
+  final VBox[] steps = new VBox[4];
   int step;
   // step 3
   final Button calibrateButton = new Button("Calibrate this character");
   final CheckBox cleanupBox = new CheckBox();
+  final CheckBox normalizeWeights = new CheckBox("Normalize near-unit weights in the calibrated rig");
   final ComboBox<String> repairBox = new ComboBox<>();
   final Label calibrateInfo = new Label();
   final TextArea calibrationReport = new TextArea();
   // step 4
-  final ComboBox<StudioNativeClips.ClipSpec> clipBox = new ComboBox<>();
-  final Button openButton = new Button("Open in the Studio window");
+  final Label validationStatus = new Label();
+  final Label associationStatus = new Label();
+  final Button openButton = new Button("Open at Rest");
+  final Button associateAll = new Button("Associate All and Open");
   final Label previewInfo = new Label();
-  // step 5
-  final Label doneInfo = new Label();
+  private List<StudioNativeClips.ClipSpec> availableClips = List.of();
+  private StudioBusy busy;
 
   StudioCharacterGlb.Result read;
   StudioCharacterMapper.Mapping mapping;
@@ -119,9 +130,14 @@ final class CharacterImportUi {
   String readiness = "";
 
   CharacterImportUi(final ExperienceMode mode, final Path root, final boolean asyncValidate) {
+    this(mode, root, asyncValidate, null);
+  }
+
+  CharacterImportUi(final ExperienceMode mode, final Path root, final boolean asyncValidate, final StudioCharacterIntake.Intake predecessor) {
     this.mode = mode;
     this.root = root;
     this.asyncValidate = asyncValidate;
+    this.predecessor = predecessor;
   }
 
   /** {@code -Dposestudio.importCharacterRoot=<folder>} (tests, or a custom location); default {@code <workspace>/pose-studio/outputs/imported-characters}. */
@@ -136,10 +152,28 @@ final class CharacterImportUi {
   // ---- window ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
   static void showImportDialog(final PoseStudioView view) {
-    final CharacterImportUi ui = new CharacterImportUi(view.experienceMode(), importRoot(view.saveDirForImport()), true);
+    showImportDialog(view, null);
+  }
+
+  static void showReimportDialog(final PoseStudioView view, final Path intakeDir) {
+    try {
+      final var source = StudioCharacterIntake.open(intakeDir);
+      if(!DART.id().equals(source.profileId) && (DART_FIELD == null || !DART_FIELD.id().equals(source.profileId))) {
+        throw new IOException("Reimport supports normal-form Dart in Battle or Standing Field.");
+      }
+      showImportDialog(view, source);
+    } catch(final IOException ex) {
+      view.importSay("Cannot reimport the character: " + ex.getMessage());
+    }
+  }
+
+  /** Shows the import wizard dialog and returns its controller (tests drive the real dialog's buttons with real input). */
+  static CharacterImportUi showImportDialog(final PoseStudioView view, final StudioCharacterIntake.Intake predecessor) {
+    final Path root = predecessor == null ? importRoot(view.saveDirForImport()) : predecessor.dir.getParent();
+    final CharacterImportUi ui = new CharacterImportUi(view.experienceMode(), root, true, predecessor);
     final Dialog<Void> dlg = new Dialog<>();
-    dlg.setTitle("Import Custom Character");
-    dlg.setHeaderText("Bring your own rigged character (.glb) to life with the original game animations. " + BANNER);
+    dlg.setTitle(predecessor == null ? "Import Custom Character" : "Reimport Revised GLB");
+    dlg.setHeaderText(predecessor == null ? "Import a character for Studio" : "Create a revision of " + predecessor.displayName);
     dlg.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
     final ScrollPane sp = new ScrollPane(ui.build());
     sp.setFitToWidth(true);
@@ -150,14 +184,17 @@ final class CharacterImportUi {
     dlg.initOwner(view.root().getScene() != null ? view.root().getScene().getWindow() : null);
     ui.browseOwner = dlg;
     ui.opener = req -> {
-      dlg.close();
       try {
         view.importSwitchCharacter(req.rigDir(), req.clip(), req.character());
-      } catch(final Exception ex) {
-        view.importSay("Cannot open the imported character: " + ex.getMessage());
+        dlg.close();
+      } catch(final Exception | LinkageError ex) {
+        // keep the wizard open so the message stays beside the button that was used
+        ui.busy.fail("open the imported character", ex, "character=" + req.character(), "rig=" + req.rigDir(), "clip=" + req.clip());
+        view.importSay(ui.previewInfo.getText());
       }
     };
     view.showImportDialog(dlg, ui::dismiss);
+    return ui;
   }
 
   private Dialog<Void> browseOwner;
@@ -180,11 +217,20 @@ final class CharacterImportUi {
       view.importSay("No saved imported characters yet (looked in " + root + ").");
       return;
     }
-    final ChoiceDialog<Path> dlg = new ChoiceDialog<>(dirs.get(dirs.size() - 1), dirs);
+    final List<SavedCharacter> choices = dirs.stream().map(dir -> new SavedCharacter(dir, StudioDisplayNames.intakeLabel(dir))).toList();
+    final ChoiceDialog<SavedCharacter> dlg = new ChoiceDialog<>(choices.get(choices.size() - 1), choices);
     dlg.setTitle("Open Imported Character");
-    dlg.setHeaderText("Saved intakes. " + BANNER);
+    dlg.setHeaderText("Saved characters. " + BANNER);
     dlg.setContentText("Character:");
-    dlg.showAndWait().ifPresent(dir -> openSaved(view, dir));
+    dlg.showAndWait().ifPresent(choice -> openSaved(view, choice.dir()));
+  }
+
+  /** One entry of the saved-character list. */
+  private record SavedCharacter(Path dir, String label) {
+    @Override
+    public String toString() {
+      return this.label;
+    }
   }
 
   static void openSaved(final PoseStudioView view, final Path dir) {
@@ -227,12 +273,12 @@ final class CharacterImportUi {
           return;
         }
         final javafx.scene.control.Alert ask = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, "This saved intake is not calibrated yet.\n\nCalibrate it now against the original " + in.profileId
-          + " and open it in the Studio window? The original GLB is not changed; the accepted stray-vertex cleanup and the torn-skin repair are applied, and every change is listed in weight-derivative.json.", javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
+          + " and open it in the Studio window? The original GLB is not changed; the accepted stray-vertex cleanup is applied, the skin weights are kept exactly as exported (the torn-skin repair is optional and off), and every change is listed in weight-derivative.json.", javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
         ask.setHeaderText("Calibrate " + in.id);
         if(ask.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL) != javafx.scene.control.ButtonType.OK || !view.importConfirmDiscard("open an imported character (the Studio reloads)")) {
           return;
         }
-        final StudioCharacterIntake.Calibrated c = StudioCharacterIntake.calibrate(in.dir, files, true, StudioCharacterCalibration.RepairMode.ON, false);
+        final StudioCharacterIntake.Calibrated c = StudioCharacterIntake.calibrate(in.dir, files, true, StudioCharacterCalibration.RepairMode.OFF, false);
         view.openPreparedImportedCharacter(StudioCharacterIntake.calibratedRigDir(c.intake().dir), c.intake().id);
       }
     } catch(final Exception e) {
@@ -258,8 +304,13 @@ final class CharacterImportUi {
     this.file.setPromptText("my-character.glb");
     this.file.setPrefColumnCount(36);
     this.file.setTooltip(new Tooltip("The rigged, textured humanoid .glb to check. The file is never changed."));
-    final Button browse = new Button("Browse...");
-    browse.setOnAction(e -> {
+    this.file.textProperty().addListener((o, before, after) -> {
+      this.emptyHanded.setSelected(false);
+      this.applyRead(null);
+      this.statusBanner.setText("Validate the selected GLB.");
+    });
+    this.emptyHanded.selectedProperty().addListener((o, before, after) -> this.refreshNav());
+    this.browse.setOnAction(e -> {
       final FileChooser fc = new FileChooser();
       fc.setTitle("Choose a rigged character (.glb)");
       fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("Binary glTF (*.glb)", "*.glb"));
@@ -268,16 +319,44 @@ final class CharacterImportUi {
         fc.setInitialDirectory(home.toFile());
       }
       final File chosen = fc.showOpenDialog(this.browseOwner == null ? null : this.browseOwner.getDialogPane().getScene().getWindow());
-      if(chosen != null) {
-        this.file.setText(chosen.getAbsolutePath());
-      }
+      this.chooseFile(chosen);
     });
-    this.profileBox.getItems().setAll(StudioNativeProfiles.all());
-    this.profileBox.getSelectionModel().selectFirst();
+    this.dropZone.setMaxWidth(Double.MAX_VALUE);
+    this.dropZone.setStyle("-fx-padding: 16; -fx-border-style: dashed; -fx-border-color: -fx-text-base-color;");
+    this.dropZone.setOnDragOver(e -> {
+      if(glbDrop(e.getDragboard().getFiles())) {
+        e.acceptTransferModes(TransferMode.COPY);
+      }
+      e.consume();
+    });
+    this.dropZone.setOnDragDropped(e -> {
+      e.setDropCompleted(this.dropFiles(e.getDragboard().getFiles()));
+      e.consume();
+    });
+    final java.util.List<StudioNativeProfiles.Profile> targets = new java.util.ArrayList<>(StudioNativeProfiles.all());
+    if(DART_FIELD != null) {
+      final int dartIndex = targets.indexOf(DART);
+      targets.add(dartIndex >= 0 ? dartIndex + 1 : 1, DART_FIELD);
+    }
+    this.profileBox.getItems().setAll(targets);
+    final StudioNativeProfiles.Profile initialTarget = this.predecessor != null
+      ? StudioNativeProfiles.byId(this.predecessor.profileId)
+      : DART;
+    this.profileBox.getSelectionModel().select(initialTarget != null ? initialTarget : DART);
+    this.profileBox.setDisable(this.predecessor != null);
     this.profileBox.setConverter(new javafx.util.StringConverter<>() {
       @Override
       public String toString(final StudioNativeProfiles.Profile p) {
-        return p == null ? "" : p.displayName() + " (" + StudioNativeProfiles.weaponText(p) + ")";
+        if(p == null) {
+          return "";
+        }
+        if(p == DART) {
+          return "Dart · Normal form · Battle";
+        }
+        if(DART_FIELD != null && p.id().equals(DART_FIELD.id())) {
+          return "Dart · Standing Normal Form · Field";
+        }
+        return p.displayName() + " · Unsupported";
       }
 
       @Override
@@ -285,15 +364,16 @@ final class CharacterImportUi {
         return null;
       }
     });
-    this.profileBox.setTooltip(new Tooltip("The original Legend of Dragoon character this model replaces. Only the eight characters with an HD battle rig are offered (not Dart's older rig, not Dragoon forms)."));
     this.profileBox.valueProperty().addListener((o, a, b) -> {
       this.calibrated = null;
+      this.lastSaved = null;
+      this.targetReference = null; // a reference built for the previous target must never satisfy the new one
+      this.updateTarget();
       this.refresh();
     });
     this.validateButton.setOnAction(e -> this.onValidate());
     this.saveButton.setDisable(true);
-    this.saveButton.setStyle("-fx-base: #4a8a72;");
-    this.saveButton.setTooltip(new Tooltip("Stores a copy of the .glb, its hash, the mapping and the results in an isolated folder. Nothing is added to the game."));
+    this.saveButton.setTooltip(new Tooltip("Optional. Keeps a copy of your .glb with its skeleton mapping and check results (the “validated intake”) so you can calibrate later. Calibrate saves this for you. Nothing is added to the game."));
     this.saveButton.setOnAction(e -> this.onSave());
 
     this.statusBanner.setWrapText(true);
@@ -312,73 +392,72 @@ final class CharacterImportUi {
     g.setVgap(8);
     g.add(new Label("Model (.glb)"), 0, 0);
     g.add(this.file, 1, 0);
-    g.add(browse, 2, 0);
-    g.add(new Label("Original character"), 0, 1);
-    g.add(this.profileBox, 1, 1);
-    g.add(new Label("Check"), 0, 2);
-    g.add(new FlowPane(8, 8, this.validateButton), 1, 2);
-    final Label step1Help = new Label("Pick your rigged, textured humanoid model and the Legend of Dragoon character it should replace, then validate. Nothing is written until you save or calibrate.");
+    g.add(this.browse, 2, 0);
+    final Label step1Help = new Label("Use an empty-handed humanoid GLB with an embedded base-color texture, a skeleton rigged in your 3D tool, and skin weights.");
     step1Help.setWrapText(true);
-    this.steps[0] = new VBox(10, step1Help, g, this.statusBanner);
+    this.steps[0] = new VBox(10, step1Help, this.dropZone, g, this.emptyHanded, this.validateButton, this.statusBanner);
 
     // ---- step 2
+    this.targetStatus.setWrapText(true);
+    this.targetPreview.setPrefHeight(300);
+    final Label unsupported = new Label("Dragoon forms  ·  Child, rail cart & world map models  ·  Other Battle actors   [Unsupported]");
+    unsupported.setStyle("-fx-background-color: -fx-control-inner-background; -fx-padding: 4 8; -fx-background-radius: 4;");
+    this.steps[1] = new VBox(10, new HBox(8, new Label("Native target"), this.profileBox), unsupported, this.targetStatus, this.targetPreview);
+
+    // ---- step 3
     this.buildTable();
     final Label tableTitle = new Label("Mapping table (Intermediate and Advanced): double-click a Role to assign it by hand.");
     final VBox tableBox = new VBox(4, tableTitle, this.table);
-    final boolean showTable = this.mode != ExperienceMode.BEGINNER;
+    final boolean showTable = this.mode != ExperienceMode.BEGINNER || this.predecessor != null;
     tableBox.setVisible(showTable);
     tableBox.setManaged(showTable);
-    final Label restTitle = new Label("Rest pose (joint schematic: front view left, side view right; blue = left side, red = right side). The textured model appears in step 4.");
+    final Label restTitle = new Label("Rest pose · Front and side views");
     restTitle.setWrapText(true);
     restTitle.setStyle("-fx-font-weight: bold;");
     final Label detailTitle = new Label(this.mode == ExperienceMode.ADVANCED ? "Joint names, hierarchy, transforms, hashes and diagnostics" : "Summary");
     detailTitle.setStyle("-fx-font-weight: bold;");
     this.saved.setWrapText(true);
-    this.steps[1] = new VBox(10, boldLabel("What needs attention"), this.attention, boldLabel("Resolve open items"), this.actions, tableBox, restTitle, this.schematic, detailTitle, this.details,
-      new HBox(10, this.saveButton), this.saved);
-
-    // ---- step 3
+    this.reviewMapping.selectedProperty().addListener((o, a, b) -> {
+      this.revisedMappingReviewed = b;
+      this.refresh();
+    });
     this.cleanupBox.setWrapText(true);
     this.cleanupBox.setTooltip(new Tooltip("The accepted characters were prepared this way: a vertex that carries weight on the stray joint takes the skin of its nearest unaffected vertex. Positions are untouched, nothing is deleted, and every edit is listed. Leave it off to keep the model's skin exactly as exported."));
     this.calibrateInfo.setWrapText(true);
-    this.calibrateButton.setStyle("-fx-base: #4a8a72;");
+    this.calibrateButton.setStyle("-fx-base: #2f7fd1; -fx-font-weight: bold;");
     this.calibrateButton.setDisable(true);
     this.calibrateButton.setOnAction(e -> this.onCalibrate());
     this.calibrationReport.setEditable(false);
     this.calibrationReport.setWrapText(true);
     this.calibrationReport.setPrefRowCount(this.mode == ExperienceMode.ADVANCED ? 16 : 8);
-    final Label calHelp = new Label("Calibration measures the original character's native battle model (read from the game's files, never changed) and works out how its animation drives your skeleton: scale, orientation of every joint and where the body stands. Your bone lengths, geometry, UVs and texture are kept.");
+    final Label calHelp = new Label("Calibration fits the game's movements to your model. It saves the character first, so you do not need a separate save. It measures the original character's model (read from the game's files, never changed) and works out how its animation drives your skeleton: scale, orientation of every joint and where the body stands. Your bone lengths, geometry, UVs and texture are kept.");
     calHelp.setWrapText(true);
-    this.repairBox.getItems().setAll("Repair torn skin (recommended)", "Keep the skin exactly as exported");
+    this.repairBox.getItems().setAll("Original Weights (default)", "Conservative Repair (optional)");
+    this.repairBox.setAccessibleText("Skin weights");
     this.repairBox.getSelectionModel().selectFirst();
-    this.repairBox.setTooltip(new Tooltip("Skin weights that stretch triangles to more than twice their length in the original animations can make the model shred in those poses (Meru's Double Smack did). The repair smooths the weights only around those edges (the accepted preparation's method, every change listed in weight-derivative.json, your GLB untouched); the other choice keeps the skin exactly as exported."));
-    final HBox repairRow = new HBox(8, new Label("Torn skin repair"), this.repairBox);
-    this.steps[2] = new VBox(10, calHelp, this.cleanupBox, repairRow, this.calibrateInfo, this.calibrateButton, this.calibrationReport);
+    this.repairBox.setTooltip(new Tooltip("The default keeps your model's skin weights exactly as exported. Skin weights that stretch triangles to more than twice their length in the original animations can make a model shred in some poses (Meru's Double Smack did). The optional repair smooths the weights only around those edges and keeps vertices that share a position on identical skin so no seam opens; every change is listed in weight-derivative.json, your GLB is untouched, and recalibrating with the default choice undoes it."));
+    final HBox repairRow = new HBox(8, new Label("Skin weights"), this.repairBox);
+    this.normalizeWeights.setTooltip(new Tooltip("Normalize only valid near-unit sums within 1e-3. The derived rig must meet 1e-6. The source GLB is kept byte-for-byte."));
+    final Label mappingHelp = new Label("Skeleton mapping tells Studio which of your model's bones is the head, each arm, each leg and so on. It is filled in automatically. If something is listed below as needing attention, pick the matching body part for that bone and press Assign.");
+    mappingHelp.setWrapText(true);
+    final Label weightHelp = new Label("Skin weights decide how the surface follows the bones. Original Weights keeps your model exactly as exported and suits most models. Use Conservative Repair only if parts stretch or tear. Advanced Optimization can be compared later on the Imported Character tab (Advanced view). Each choice can be undone.");
+    weightHelp.setWrapText(true);
+    this.steps[2] = new VBox(10, this.validationStatus, this.associationStatus, boldLabel("Skeleton mapping"), mappingHelp, this.attention, this.actions,
+      tableBox, restTitle, this.schematic, detailTitle, this.details, this.reviewMapping, new HBox(10, this.saveButton), this.saved,
+      boldLabel("Calibration"), calHelp, this.cleanupBox, repairRow, weightHelp, this.normalizeWeights, this.calibrateInfo, this.calibrateButton, this.calibrationReport);
 
     // ---- step 4
-    this.clipBox.setMaxWidth(Double.MAX_VALUE);
-    this.clipBox.setConverter(new javafx.util.StringConverter<>() {
-      @Override
-      public String toString(final StudioNativeClips.ClipSpec c) {
-        return c == null ? "" : c.label();
-      }
-
-      @Override
-      public StudioNativeClips.ClipSpec fromString(final String s) {
-        return null;
-      }
-    });
-    this.openButton.setDisable(true);
-    this.openButton.setStyle("-fx-base: #4a8a72;");
-    this.openButton.setOnAction(e -> this.onOpen());
+    this.openButton.setOnAction(e -> this.onOpenAsync(false));
+    this.associateAll.setOnAction(e -> this.onOpenAsync(true));
     this.previewInfo.setWrapText(true);
-    final Label prevHelp = new Label("Choose one of the original game animations. The Studio window opens with your textured character playing it; you can rotate and zoom the camera, show the skeleton and pose it. Nothing is authored by hand, and animations inside your .glb are not used.");
+    final Label prevHelp = new Label("Apply this model to all supported native animations?\nThis connects the game's original movements to your model so you can preview and correct them here. It takes a moment and changes nothing in the game. You can also open at rest and connect single animations later.");
     prevHelp.setWrapText(true);
-    this.steps[3] = new VBox(10, prevHelp, this.clipBox, this.openButton, this.previewInfo);
-
-    // ---- step 5
-    this.doneInfo.setWrapText(true);
-    this.steps[4] = new VBox(10, this.doneInfo);
+    this.steps[3] = new VBox(10, prevHelp, this.previewInfo, new HBox(8, this.associateAll, this.openButton));
+    this.busy = new StudioBusy(this.previewInfo, this.steps[3]);
+    this.busy.busy.addListener((o, was, now) -> {
+      this.openButton.setDisable(now);
+      this.associateAll.setDisable(now || this.availableClips.isEmpty());
+    });
 
     for(final VBox s : this.steps) {
       s.setPadding(new Insets(4));
@@ -406,7 +485,7 @@ final class CharacterImportUi {
 
   /** Shows one step. The step is refused (nothing changes) when its predecessor is not finished. */
   void go(final int target) {
-    final int t = Math.max(0, Math.min(4, target));
+    final int t = Math.clamp(target, 0, this.steps.length - 1);
     if(t > this.step && !this.canEnter(t)) {
       return;
     }
@@ -417,27 +496,80 @@ final class CharacterImportUi {
     }
     this.stepTitle.setText(STEP_TITLES[t]);
     this.refreshNav();
-    if(t == 2) {
+    if(t == 1) {
+      this.updateTarget();
+    } else if(t == 2) {
       this.prepareCalibrationStep();
     } else if(t == 3) {
       this.preparePreviewStep();
-    } else if(t == 4) {
-      this.prepareDoneStep();
     }
   }
 
   boolean canEnter(final int target) {
     return switch(target) {
-      case 1 -> this.read != null && this.read.ok();
-      case 2 -> "ready".equals(this.readiness);
-      case 3, 4 -> this.calibrated != null;
+      case 1 -> this.read != null && this.read.ok() && this.emptyHanded.isSelected()
+        && (this.predecessor == null || !this.read.model.sha256.equals(this.predecessor.sourceSha256));
+      case 2 -> this.canEnter(1) && this.targetReady();
+      case 3 -> this.calibrated != null;
       default -> true;
     };
   }
 
   private void refreshNav() {
     this.back.setDisable(this.step == 0);
-    this.next.setDisable(this.step >= 4 || !this.canEnter(this.step + 1));
+    this.next.setDisable(this.step == this.steps.length - 1 || !this.canEnter(this.step + 1));
+  }
+
+  private static boolean isSupportedTarget(final StudioNativeProfiles.Profile p) {
+    return p != null && (p == DART || DART_FIELD != null && p.id().equals(DART_FIELD.id()));
+  }
+
+  private boolean targetReady() {
+    return isSupportedTarget(this.profileBox.getValue()) && this.targetReference != null && this.previewFiles.equals(this.gameFiles);
+  }
+
+  private void updateTarget() {
+    final StudioNativeProfiles.Profile selected = this.profileBox.getValue();
+    if(!isSupportedTarget(selected) || this.gameFiles == null) {
+      this.targetReference = null;
+      this.targetPreview.clear();
+      this.targetStatus.setText(this.gameFiles == null ? "Extracted game files are required for this native target." : "This target is unsupported.");
+    } else if(!this.targetReady()) {
+      this.targetReference = null;
+      this.targetPreview.clear();
+      final boolean field = StudioNativeProfiles.isField(selected);
+      try {
+        final var files = new NativeResourceFiles(this.gameFiles);
+        final NativeActors.Asset asset;
+        final NativeActorPreview.Locator locator;
+        if(field) {
+          final var meta = StudioNativeFieldProfiles.metaOf(selected.id());
+          asset = NativeActorPreview.identify(files, "field", selected.nativeFile(), meta.textureMember(), "object");
+          if(!asset.model().sha256().equalsIgnoreCase(selected.nativeSha256()) || asset.parts() != selected.nativeParts()) {
+            throw new IOException("The native model does not match the qualified Dart standing field profile.");
+          }
+          locator = new NativeActorPreview.Locator(asset, meta.modelMember() / 33, selected.charId());
+        } else {
+          asset = NativeActorPreview.identify(files, "battle", selected.nativeFile(), "characters/dart/textures/combat", "party");
+          if(!asset.model().sha256().equalsIgnoreCase(selected.nativeSha256()) || asset.parts() != selected.nativeParts()) {
+            throw new IOException("The native model does not match the qualified Dart Battle profile.");
+          }
+          locator = new NativeActorPreview.Locator(asset, -1, selected.charId());
+        }
+        final var model = NativeActorPreview.load(files, asset);
+        final var reference = NativeActorPreview.reference(files, model, locator);
+        this.targetPreview.show(reference, 1, 1, 1);
+        this.targetReference = reference;
+        this.previewFiles = this.gameFiles;
+        this.targetStatus.setText((field ? "Ready · Dart · Standing Normal Form · Field" : "Ready · Dart · Normal form · Battle")
+          + (reference.poseWarning().isEmpty() ? "" : "\n" + reference.poseWarning()));
+      } catch(final IOException | RuntimeException ex) {
+        this.targetStatus.setText((field ? "Dart Standing Field target unavailable. " : "Dart Battle target unavailable. ") + ex.getMessage());
+      }
+    }
+    this.targetPreview.setVisible(this.targetReference != null);
+    this.targetPreview.setManaged(this.targetReference != null);
+    this.refreshNav();
   }
 
   @SuppressWarnings("unchecked")
@@ -488,14 +620,44 @@ final class CharacterImportUi {
     return this.file.getText() == null ? "" : this.file.getText().trim().replaceAll("^\"|\"$", "");
   }
 
+  void chooseFile(final File chosen) {
+    if(chosen != null) {
+      this.file.setText(chosen.getAbsolutePath());
+    }
+  }
+
+  private static boolean glbDrop(final List<File> files) {
+    return files.size() == 1 && files.getFirst().getName().toLowerCase(Locale.ROOT).endsWith(".glb") && files.getFirst().isFile();
+  }
+
+  boolean dropFiles(final List<File> files) {
+    if(!glbDrop(files)) {
+      this.statusBanner.setText("Drop one .glb file.");
+      return false;
+    }
+    this.chooseFile(files.getFirst());
+    return true;
+  }
+
   void onValidate() {
     final String text = this.chosenText();
     if(text.isEmpty()) {
       this.statusBanner.setText("Choose a .glb file first.");
       return;
     }
+    final Path glb;
+    try {
+      glb = Path.of(text);
+    } catch(final InvalidPathException ex) {
+      this.statusBanner.setText("Choose a valid .glb file path.");
+      return;
+    }
+    if(glb.getFileName() == null || !glb.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".glb")) {
+      this.statusBanner.setText("Choose a .glb file.");
+      return;
+    }
     if(!this.asyncValidate) {
-      this.validateNow(Path.of(text));
+      this.validateNow(glb);
       return;
     }
     if(this.validation != null) {
@@ -506,7 +668,7 @@ final class CharacterImportUi {
     final Task<StudioCharacterGlb.Result> task = new Task<>() {
       @Override
       protected StudioCharacterGlb.Result call() {
-        return StudioCharacterGlb.read(Path.of(text));
+        return StudioCharacterGlb.read(glb);
       }
     };
     this.validation = task;
@@ -542,13 +704,58 @@ final class CharacterImportUi {
     this.read = r;
     this.resolutions.roles.clear();
     this.resolutions.confirmed.clear();
+    this.rolesReused = false;
+    this.revisedMappingReviewed = false;
+    this.reviewMapping.setSelected(false);
+    this.normalizeWeights.setSelected(false);
+    this.cleanupBox.setSelected(false);
     this.lastSaved = null;
     this.calibrated = null;
+    this.calibrationReport.clear();
     this.saved.setText("");
+    if(r != null && r.ok() && this.predecessor != null && !r.model.sha256.equals(this.predecessor.sourceSha256)) {
+      final var previous = StudioCharacterGlb.read(this.predecessor.sourceCopy());
+      if(previous.ok() && !previous.has("JOINT_UNNAMED") && !r.has("JOINT_UNNAMED")
+        && previous.model.sha256.equals(this.predecessor.sourceSha256)) {
+        this.rolesReused = reuseRoles(previous.model, r.model, this.predecessor.resolutions, this.resolutions);
+      }
+    }
     this.refresh();
     if(this.step > 0 && !this.canEnter(this.step)) {
       this.go(0);
     }
+  }
+
+  static boolean reuseRoles(final StudioCharacterGlb.Model previous, final StudioCharacterGlb.Model revised,
+                            final StudioCharacterMapper.Resolutions confirmed, final StudioCharacterMapper.Resolutions destination) {
+    if(previous.jointCount != revised.jointCount || confirmed.roles.keySet().stream().anyMatch(index -> index < 0 || index >= previous.jointCount)) {
+      return false;
+    }
+    final Map<String, Integer> revisedIndices = new HashMap<>();
+    for(int i = 0; i < revised.jointCount; i++) {
+      if(revisedIndices.put(revised.jointNames[i], i) != null) {
+        return false;
+      }
+    }
+    final int[] remapped = new int[previous.jointCount];
+    final boolean[] found = new boolean[revised.jointCount];
+    for(int i = 0; i < previous.jointCount; i++) {
+      final Integer index = revisedIndices.get(previous.jointNames[i]);
+      if(index == null || found[index]) {
+        return false;
+      }
+      found[index] = true;
+      remapped[i] = index;
+    }
+    for(int i = 0; i < previous.jointCount; i++) {
+      final int parent = previous.parents[i];
+      if(revised.parents[remapped[i]] != (parent < 0 ? -1 : remapped[parent])) {
+        return false;
+      }
+    }
+    confirmed.roles.forEach((index, role) -> destination.roles.put(remapped[index], role));
+    destination.confirmed.addAll(confirmed.confirmed);
+    return true;
   }
 
   void assign(final int joint, final int role) {
@@ -577,8 +784,16 @@ final class CharacterImportUi {
     this.actions.getChildren().clear();
     this.rows.clear();
     this.mapping = null;
+    final boolean requiresReview = this.predecessor != null && !this.rolesReused;
+    this.reviewMapping.setManaged(requiresReview);
+    this.reviewMapping.setVisible(requiresReview);
+    this.associationStatus.setText("Clip associations · 0");
+    this.validationStatus.setText("Validation · Pending");
+    if(this.calibrated == null) {
+      this.calibrateInfo.setText("V3 calibration · Pending");
+      this.calibrationReport.clear();
+    }
     final StringBuilder att = new StringBuilder();
-    final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
     if(this.read == null) {
       this.readiness = "";
       this.saveButton.setDisable(true);
@@ -597,6 +812,13 @@ final class CharacterImportUi {
       this.details.setText(this.detailText());
       this.saveButton.setDisable(true);
       this.drawSchematic();
+      this.refreshNav();
+      return;
+    }
+    if(this.predecessor != null && this.read.model.sha256.equals(this.predecessor.sourceSha256)) {
+      this.readiness = "unsupported";
+      this.statusBanner.setText("Choose a revised GLB. This file is identical to the existing source.");
+      this.saveButton.setDisable(true);
       this.refreshNav();
       return;
     }
@@ -621,18 +843,19 @@ final class CharacterImportUi {
     for(final StudioCharacterGlb.Issue i : this.read.warnings()) {
       att.append("[note] ").append(i.message()).append('\n');
     }
-    final boolean accepted = m.accepted() && profile != null;
+    final boolean accepted = m.accepted() && (!requiresReview || this.revisedMappingReviewed);
     this.readiness = accepted ? "ready" : blockers ? "unsupported" : "attention";
-    if(profile == null) {
-      att.append("[needs your decision] Choose the original character this model replaces.\n");
+    if(this.rolesReused) {
+      att.append("Reused confirmed role mappings and rechecked the revised skeleton.\n");
     }
+    this.validationStatus.setText("Validation · " + (accepted ? "Passed" : "Review needed"));
     switch(this.readiness) {
       case "ready" -> {
-        this.statusBanner.setText("Ready: the model is valid and every joint is mapped. Continue to calibrate it.");
+        this.statusBanner.setText("GLB passed intake validation. Continue to choose which character it replaces.");
         this.statusBanner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-padding: 6; -fx-background-color: #c9e8d4;");
       }
       case "attention" -> {
-        this.statusBanner.setText("Needs attention: resolve the items in step 2, then continue.");
+        this.statusBanner.setText("GLB passed intake validation. Review the skeleton mapping in step 3.");
         this.statusBanner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-padding: 6; -fx-background-color: #f7e3b0;");
       }
       default -> {
@@ -642,7 +865,11 @@ final class CharacterImportUi {
     }
     this.attention.setText(att.toString());
     this.details.setText(this.detailText());
-    this.saveButton.setDisable(!accepted);
+    this.saveButton.setDisable(!accepted || !this.canEnter(2) || this.predecessor != null || this.lastSaved != null);
+    this.calibrateButton.setDisable(!accepted || !this.canEnter(2) || this.calibrated != null);
+    this.cleanupBox.setDisable(this.calibrated != null);
+    this.repairBox.setDisable(this.calibrated != null);
+    this.normalizeWeights.setDisable(this.calibrated != null || this.read.model.maxWeightSumError <= StudioCharacterGlb.WEIGHT_SUM_WARN);
     this.drawSchematic();
     this.refreshNav();
   }
@@ -678,9 +905,14 @@ final class CharacterImportUi {
   }
 
   void onSave() {
+    if(!this.canEnter(2) || !"ready".equals(this.readiness) || this.lastSaved != null) {
+      return;
+    }
     final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
     try {
-      this.lastSaved = StudioCharacterIntake.create(this.root, this.read, this.mapping, this.resolutions, profile, null);
+      this.lastSaved = StudioCharacterIntake.create(this.root, this.read, this.mapping, this.resolutions, profile,
+        this.predecessor == null ? null : this.predecessor.displayName);
+      this.saveButton.setDisable(true);
       this.saved.setText("Saved " + this.lastSaved.id + " in " + this.lastSaved.dir + ". " + StudioCharacterIntake.STATUS_TEXT);
     } catch(final Exception ex) {
       this.lastSaved = null;
@@ -709,19 +941,18 @@ final class CharacterImportUi {
     this.cleanupBox.setManaged(strays > 0);
     if(strays > 0) {
       this.cleanupBox.setText("Apply the accepted stray-vertex cleanup: " + strays + " vertices are weighted to the stray joint and would move with the hips instead of their body part. Leave unticked to keep the skin exactly as exported.");
-      this.cleanupBox.setSelected(true);
     }
-    final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
-    final boolean files = this.gameFiles != null && profile != null && Files.isRegularFile(StudioNativeReference.nativeDir(this.gameFiles, profile).resolve("32"));
-    this.calibrateButton.setDisable(!"ready".equals(this.readiness) || !files);
-    this.calibrateInfo.setText(files ? "The original " + profile.displayName() + " battle model will be read from " + this.gameFiles + " (read-only)."
-      : "The game's extracted files were not found, so the native battle model cannot be measured. Start the Studio with -Dposestudio.gameFiles=<folder>.");
+    this.refresh();
+    this.calibrateInfo.setText("V3 calibration · " + (this.calibrated == null ? "Pending" : "Complete"));
     if(this.calibrated != null) {
       this.showCalibration();
     }
   }
 
   void onCalibrate() {
+    if(!this.canEnter(2) || !"ready".equals(this.readiness) || this.calibrated != null) {
+      return;
+    }
     try {
       if(this.lastSaved == null) {
         this.onSave();
@@ -732,20 +963,21 @@ final class CharacterImportUi {
       }
       final boolean cleanup = this.cleanupBox.isVisible() && this.cleanupBox.isSelected();
       final String revision = StudioCharacterIntake.calibrationRevision(this.lastSaved.dir);
-      final boolean again = StudioCharacterIntake.open(this.lastSaved.dir).calibrated;
-      this.calibrated = StudioCharacterIntake.calibrate(this.lastSaved.dir, this.gameFiles, cleanup, this.repairMode(), again, revision);
+      final var options = new StudioCharacterCalibration.Options(cleanup, this.repairMode(),
+        !this.normalizeWeights.isDisabled() && this.normalizeWeights.isSelected());
+      this.calibrated = StudioCharacterIntake.calibrate(this.lastSaved.dir, this.gameFiles, options, false, revision, this.predecessor);
       this.lastSaved = this.calibrated.intake();
-      this.showCalibration();
-      this.refreshNav();
+      this.prepareCalibrationStep();
     } catch(final Exception ex) {
       this.calibrated = null;
+      this.calibrateInfo.setText("V3 calibration · Failed");
       this.calibrationReport.setText("Calibration did not finish: " + ex.getMessage());
       this.refreshNav();
     }
   }
 
   StudioCharacterCalibration.RepairMode repairMode() {
-    return this.repairBox.getSelectionModel().getSelectedIndex() == 1 ? StudioCharacterCalibration.RepairMode.OFF : StudioCharacterCalibration.RepairMode.ON;
+    return this.repairBox.getSelectionModel().getSelectedIndex() == 1 ? StudioCharacterCalibration.RepairMode.ON : StudioCharacterCalibration.RepairMode.OFF;
   }
 
   private void showCalibration() {
@@ -754,10 +986,10 @@ final class CharacterImportUi {
     b.append("Calibrated against the original ").append(this.profileBox.getValue().displayName()).append(".\n");
     b.append(String.format(Locale.ROOT, "Scale: your model's height %.3f becomes the original's %.1f (factor %.3f). Proportions and bone lengths are yours.%n", c.meshHeight, c.nativeBodyHeight, c.scale));
     b.append(String.format(Locale.ROOT, "Stands at: x %.1f, y %.1f, z %.1f (original units); the lowest point rests on the original's floor.%n", c.rootTarget[0], c.rootTarget[1], c.rootTarget[2]));
-    b.append(c.strayCleanupApplied ? "Skin: the stray-vertex cleanup was applied to " + c.weightEdits.size() + " vertices (listed in weight-derivative.json); everything else is exactly as exported.\n" : "Skin: exactly as exported (no weight was changed).\n");
+    b.append(String.format(Locale.ROOT, "Derived weights: %d vertices normalized, %d stray edits, %d torn-skin edits. Largest sum error %.2e.%n",
+      c.normalizedVertices, c.weightEdits.size(), c.repairEdits.size(), c.maxWeightSumError));
     b.append(c.tornEdges < 0 ? "" : c.tornEdges == 0 ? "Skin check: no edge stretches to more than twice its length in the original idle and standard clips.\n"
       : "Skin check: " + c.tornEdges + " mesh edges stretch to more than twice their length somewhere in the original idle and standard clips, so some skin weights may tear in those poses. For comparison, the accepted characters measure between about 100 and 950 on this test (a measurement, not a pass or fail).\n");
-    b.append("Limitation: weights are never repaired here (the accepted characters were repaired by a separate, character-specific step); check the animations in step 4.\n");
     for(final StudioCharacterCalibration.Issue i : c.issues) {
       b.append(i.blocker() ? "[problem] " : "[note] ").append(i.message()).append('\n');
     }
@@ -779,48 +1011,67 @@ final class CharacterImportUi {
   // ---- step 4: preview ------------------------------------------------------------------------------------------------------------------------------------------------
 
   private void preparePreviewStep() {
-    this.clipBox.getItems().clear();
-    final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
-    if(this.calibrated != null && profile != null && this.gameFiles != null) {
-      this.clipBox.getItems().setAll(StudioNativeClips.available(profile, this.gameFiles));
-      if(!this.clipBox.getItems().isEmpty()) {
-        this.clipBox.setValue(this.clipBox.getItems().get(0));
-      }
+    final StudioNativeProfiles.Profile profile = this.profileBox.getValue() != null ? this.profileBox.getValue() : DART;
+    this.availableClips = StudioNativeClips.library(profile, this.gameFiles);
+    this.associateAll.setDisable(this.availableClips.isEmpty());
+    final var family = legend.game.combat.hd.FieldFamilyCatalog.forCharacter(profile.id());
+    if(family != null && !this.availableClips.isEmpty()) {
+      this.previewInfo.setText(this.availableClips.size() + " compatible native animations across "
+        + family.forms().size() + " field forms. You can also associate animations later from the Imported inspector.");
+    } else {
+      this.previewInfo.setText(this.availableClips.size()
+        + " compatible native animations. You can also associate animations later from the Imported inspector.");
     }
-    this.openButton.setDisable(this.calibrated == null || this.clipBox.getItems().isEmpty());
-    this.previewInfo.setText(this.clipBox.getItems().isEmpty() ? "No original animation could be read from the game's files." : this.clipBox.getItems().size() + " original animations are available (idle, standard clips and the retail Additions).");
   }
 
-  void onOpen() {
-    if(this.calibrated == null) {
+  /** What opening needs: the rig folder and, for "Associate All and Open", the generated first animation (already associated). Runs off the JavaFX thread from the button. */
+  private OpenRequest prepareOpen(final boolean all, final StudioNativeProfiles.Profile profile, final Path rigDir) throws IOException {
+    Path clip = null;
+    if(all) {
+      final var spec = this.availableClips.getFirst();
+      final StudioRig rig = new StudioRig(rigDir, this.calibrated.intake().id);
+      clip = StudioNativeClips.generate(rigDir, rig, spec, profile, this.gameFiles, rigDir.resolveSibling("clips"), this.calibrated.intake().id);
+      StudioClipAssociations.associate(rig, this.availableClips);
+    }
+    return new OpenRequest(rigDir, clip, this.calibrated.intake().id);
+  }
+
+  private String[] openAssets(final Path rigDir) {
+    return new String[] {"character=" + this.calibrated.intake().id, "rig=" + rigDir, "gameFiles=" + this.gameFiles};
+  }
+
+  private void opened(final boolean all, final OpenRequest request) {
+    if(all) {
+      this.associationStatus.setText("Clip associations · " + this.availableClips.size());
+    }
+    if(this.opener != null) {
+      this.opener.accept(request);
+    }
+  }
+
+  /** The button handler: visible progress, work off the JavaFX thread, and a logged, visible message when it fails. */
+  void onOpenAsync(final boolean all) {
+    if(this.calibrated == null || all && this.availableClips.isEmpty()) {
+      return;
+    }
+    final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
+    final Path rigDir = StudioCharacterIntake.calibratedRigDir(this.calibrated.intake().dir);
+    this.busy.run(all ? "Generating the first animation and associating " + this.availableClips.size() + " animations ..." : "Opening the character at rest ...",
+      all ? "associate all animations and open the character" : "open the character at rest", this.openAssets(rigDir),
+      () -> this.prepareOpen(all, profile, rigDir), request -> this.opened(all, request));
+  }
+
+  void onOpen(final boolean all) {
+    if(this.calibrated == null || all && this.availableClips.isEmpty()) {
       return;
     }
     final StudioNativeProfiles.Profile profile = this.profileBox.getValue();
     final Path rigDir = StudioCharacterIntake.calibratedRigDir(this.calibrated.intake().dir);
     try {
-      Path clip = null;
-      final StudioNativeClips.ClipSpec spec = this.clipBox.getValue();
-      if(spec != null) {
-        final StudioRig rig = new StudioRig(rigDir, this.calibrated.intake().id);
-        clip = StudioNativeClips.generate(rigDir, rig, spec, profile, this.gameFiles, rigDir.resolveSibling("clips"), this.calibrated.intake().id);
-      }
-      this.previewInfo.setText("Opening " + this.calibrated.intake().id + (spec != null ? " with " + spec.label() : "") + " in the Studio window...");
-      if(this.opener != null) {
-        this.opener.accept(new OpenRequest(rigDir, clip, this.calibrated.intake().id));
-      }
-    } catch(final Exception ex) {
-      this.previewInfo.setText("Could not open it: " + ex.getMessage());
+      this.opened(all, this.prepareOpen(all, profile, rigDir));
+    } catch(final Exception | LinkageError ex) {
+      this.busy.fail("open the character", ex, this.openAssets(rigDir));
     }
-  }
-
-  private void prepareDoneStep() {
-    if(this.calibrated == null) {
-      this.doneInfo.setText("");
-      return;
-    }
-    final StudioCharacterIntake.Intake in = this.calibrated.intake();
-    this.doneInfo.setText("The calibrated character is saved as " + in.id + " in " + in.dir + " (original GLB, validation, mapping and the Studio-only rig). Open it again at any time with File > Open Imported Character... "
-      + StudioCharacterCalibration.STATUS_TEXT);
   }
 
   // ---- text and drawing -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -940,7 +1191,7 @@ final class CharacterImportUi {
 
   /** Names of the controls, for the control inventory and tests. */
   static List<String> controlNames() {
-    return List.of("Model (.glb)", "Browse...", "Original character", "Validate model", "Resolve open items", "Mapping table", "Rest pose schematic", "Save validated intake", "Calibrate this character", "Stray cleanup option",
-      "Original animation list", "Open in the Studio window", "Back", "Next");
+    return List.of("Model (.glb)", "Browse...", "Drop one .glb file here", "Battle target", "Validate model", "Mapping table", "Rest pose",
+      "Save Without Calibrating", "Calibrate this character", "Normalize near-unit weights in the calibrated rig", "Associate All and Open", "Open at Rest", "Back", "Next");
   }
 }

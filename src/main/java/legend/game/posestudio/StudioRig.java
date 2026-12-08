@@ -47,10 +47,11 @@ public final class StudioRig {
   public final String calibrationFingerprint;
   public final int bindVersion;
   public final boolean isBattleRig;
-  /** True for a Studio-only calibrated imported character (Phase 12B.1): its manifest says so. Such a rig is never exported to or previewed in the game. */
+  /** Identifies a calibrated imported character, including bodies eligible for development package replay. */
   public final boolean imported;
   /** The intake id of an imported character, or an empty string. */
   public final String importedId;
+  public final String importedNativeCharacter;
   /** Phase 12B.2: identity of the calibrated payload of an imported rig (hash of the file hashes its manifest records); empty for every other rig. Clips and projects made on an imported rig carry it. */
   public final String rigFingerprint;
   public final String[] names;
@@ -83,6 +84,7 @@ public final class StudioRig {
     this.isBattleRig = normalizedPath.contains("/battle/");
     boolean imp = false;
     String impId = "";
+    String nativeCharacter = "";
     String fingerprint = "";
     final Path manifestFile = dir.resolve("manifest.json");
     if(Files.isRegularFile(manifestFile)) {
@@ -91,6 +93,7 @@ public final class StudioRig {
         imp = man.has("studio_only_imported") && man.get("studio_only_imported").getAsBoolean();
         impId = imp && man.has("intake_id") ? man.get("intake_id").getAsString() : "";
         if(imp) {
+          nativeCharacter = man.has("character") ? man.get("character").getAsString() : "";
           fingerprint = StudioCharacterProfile.rigFingerprintOf(man);
         }
       } catch(final RuntimeException ignored) {
@@ -99,6 +102,7 @@ public final class StudioRig {
     }
     this.imported = imp;
     this.importedId = impId;
+    this.importedNativeCharacter = nativeCharacter;
     this.rigFingerprint = fingerprint;
     final byte[] bindBytes = Files.readAllBytes(dir.resolve("bind.json"));
     final JsonObject bind = JsonParser.parseString(new String(bindBytes, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -278,6 +282,33 @@ public final class StudioRig {
   /** Skin weight k (0..3) of a vertex. Read-only. */
   public float weightOf(final int vertex, final int k) {
     return this.weights[vertex * 4 + k];
+  }
+
+  /**
+   * Weight Optimizer V3: replaces the skin held in memory so the viewport can compare candidate skins on the same pose and playhead. Nothing is written to disk and the rig files are untouched;
+   * reopening the rig restores the calibrated skin. Refused (false) when the arrays do not match this mesh.
+   */
+  boolean useSkin(final int[] joints, final float[] w) {
+    if(joints.length != this.influences.length || w.length != this.weights.length) {
+      return false;
+    }
+    for(final int j : joints) {
+      if(j < 0 || j >= this.jointCount) {
+        return false;
+      }
+    }
+    System.arraycopy(joints, 0, this.influences, 0, joints.length);
+    System.arraycopy(w, 0, this.weights, 0, w.length);
+    return true;
+  }
+
+  /** A copy of the skin currently held in memory (joint indices and weights, four per vertex). */
+  int[] skinJoints() {
+    return this.influences.clone();
+  }
+
+  float[] skinWeights() {
+    return this.weights.clone();
   }
 
   /** Joints in parents-first order. */

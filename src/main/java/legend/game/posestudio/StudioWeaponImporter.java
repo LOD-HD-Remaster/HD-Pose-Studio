@@ -61,6 +61,10 @@ public final class StudioWeaponImporter {
   public static final float UNITS_PER_METRE = 1000f;
   public static final int MAX_VERTICES = 1_000_000;
   public static final long MAX_FILE_BYTES = 256L * 1024 * 1024;
+  public static final int MAX_TEXTURE_BYTES = 32 * 1024 * 1024;
+  public static final int MAX_TEXTURE_SIDE = 4096;
+  public static final long MAX_TEXTURE_PIXELS = 16_777_216L;
+  static volatile Runnable beforePublishCommitHook;
   public static final String STATUS_TEXT = "Studio-only preview. Not integrated into the game: no game file was written or changed.";
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -719,7 +723,12 @@ public final class StudioWeaponImporter {
       return;
     }
     final ByteBuffer comp = tex.pcDataCompressed();
-    final byte[] bytes = new byte[comp.remaining()];
+    final int compBytes = comp.remaining();
+    if(compBytes <= 0 || compBytes > MAX_TEXTURE_BYTES) {
+      out.errors.add("The embedded texture size (" + compBytes + " bytes) exceeds the limit (" + MAX_TEXTURE_BYTES + " bytes).");
+      return;
+    }
+    final byte[] bytes = new byte[compBytes];
     comp.duplicate().get(bytes);
     final boolean isPng = bytes.length > 8 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
     final boolean isJpg = bytes.length > 3 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
@@ -737,6 +746,11 @@ public final class StudioWeaponImporter {
       }
       dims[0] = w.get(0);
       dims[1] = h.get(0);
+      if(dims[0] > MAX_TEXTURE_SIDE || dims[1] > MAX_TEXTURE_SIDE || (long)dims[0] * (long)dims[1] > MAX_TEXTURE_PIXELS) {
+        out.errors.add("The embedded texture dimensions " + dims[0] + "x" + dims[1]
+          + " exceed the limit (" + MAX_TEXTURE_SIDE + "x" + MAX_TEXTURE_SIDE + ", max " + MAX_TEXTURE_PIXELS + " pixels).");
+        return;
+      }
     }
     if(isPng) {
       pngOut[0] = bytes;
@@ -744,7 +758,10 @@ public final class StudioWeaponImporter {
       return;
     }
     try {
-      final BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
+      final BufferedImage img = readBoundedImage(bytes, dims, out);
+      if(img == null && !out.errors.isEmpty()) {
+        return;
+      }
       if(img == null) {
         out.errors.add("The JPEG texture cannot be decoded.");
         return;
@@ -1057,7 +1074,7 @@ public final class StudioWeaponImporter {
     return workspaceRoot.resolve("pose-studio").resolve("outputs").resolve("imported-weapons");
   }
 
-  /** Throws when {@code root} could be a production location. */
+  /** Throws when {@code root} could be a production location or resolves into one via a symlink/junction. */
   public static void checkOutputRoot(final Path root) throws IOException {
     final Path n;
     try {
@@ -1065,10 +1082,90 @@ public final class StudioWeaponImporter {
     } catch(final RuntimeException e) {
       throw new IOException("Invalid output folder: " + e.getMessage());
     }
-    for(final Path part : n) {
+    checkProtectedSegments(n, n);
+    final Path resolved = resolveThroughExistingRealRoot(n);
+    checkProtectedSegments(resolved, n);
+  }
+
+  private static void checkProtectedSegments(final Path inspected, final Path original) throws IOException {
+    for(final Path part : inspected) {
       final String s = part.toString().toLowerCase(Locale.ROOT);
-      if(s.equals("ai_models") || s.startsWith("severed_chains")) {
-        throw new IOException("Imported weapons are never written under production folders (" + part + "): " + n);
+      if(s.equals("ai_models") || s.equals("engine") || s.startsWith("severed_chains")) {
+        throw new IOException("Imported weapons are never written under production folders (" + part + "): " + original);
+      }
+    }
+  }
+
+  private static Path resolveThroughExistingRealRoot(final Path normalized) throws IOException {
+    final java.util.Deque<Path> suffix = new java.util.ArrayDeque<>();
+    Path cursor = normalized;
+    while(cursor != null && !Files.exists(cursor, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      if(cursor.getFileName() != null) {
+        suffix.push(cursor.getFileName());
+      }
+      cursor = cursor.getParent();
+    }
+    if(cursor == null) {
+      return normalized;
+    }
+    Path resolved = cursor.toRealPath();
+    while(!suffix.isEmpty()) {
+      resolved = resolved.resolve(suffix.pop());
+    }
+    return resolved.normalize();
+  }
+
+  private static boolean isReparseOrLink(final Path path) {
+    if(path == null || !Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      return false;
+    }
+    if(Files.isSymbolicLink(path)) {
+      return true;
+    }
+    try {
+      final java.nio.file.attribute.BasicFileAttributes attrs =
+        Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+      if(attrs.isSymbolicLink() || attrs.isOther()) {
+        return true;
+      }
+      if(path.getParent() != null) {
+        final Path expected = path.toRealPath().normalize();
+        final Path direct = path.getParent().toRealPath().resolve(path.getFileName()).normalize();
+        return !expected.equals(direct);
+      }
+      return false;
+    } catch(final IOException e) {
+      return true;
+    }
+  }
+
+  private static void rejectLinkOrJunction(final Path path, final String role) throws IOException {
+    if(isReparseOrLink(path)) {
+      throw new IOException("Symlinks and junctions are not allowed in imported weapon " + role + ": " + path);
+    }
+  }
+
+  private static BufferedImage readBoundedImage(final byte[] bytes, final int[] dims, final Loaded out) throws IOException {
+    try(javax.imageio.stream.ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+      final java.util.Iterator<javax.imageio.ImageReader> readers = iis == null ? java.util.Collections.emptyIterator() : ImageIO.getImageReaders(iis);
+      if(!readers.hasNext()) {
+        return null;
+      }
+      final javax.imageio.ImageReader reader = readers.next();
+      try {
+        reader.setInput(iis, true, true);
+        final int rw = reader.getWidth(0);
+        final int rh = reader.getHeight(0);
+        if(rw <= 0 || rh <= 0 || rw > MAX_TEXTURE_SIDE || rh > MAX_TEXTURE_SIDE || (long)rw * (long)rh > MAX_TEXTURE_PIXELS) {
+          out.errors.add("The embedded texture dimensions " + rw + "x" + rh
+            + " exceed the limit (" + MAX_TEXTURE_SIDE + "x" + MAX_TEXTURE_SIDE + ", max " + MAX_TEXTURE_PIXELS + " pixels).");
+          return null;
+        }
+        dims[0] = rw;
+        dims[1] = rh;
+        return reader.read(0);
+      } finally {
+        reader.dispose();
       }
     }
   }
@@ -1090,7 +1187,7 @@ public final class StudioWeaponImporter {
   public static String uniqueId(final Path root, final String fileName) {
     final String base = "imported-" + slug(fileName);
     String id = base;
-    for(int i = 2; Files.exists(root.resolve(id)); i++) {
+    for(int i = 2; Files.exists(root.resolve(id), java.nio.file.LinkOption.NOFOLLOW_LINKS); i++) {
       id = base + "-" + i;
     }
     return id;
@@ -1131,26 +1228,45 @@ public final class StudioWeaponImporter {
     }
     checkOutputRoot(root);
     Files.createDirectories(root);
-    final String id = uniqueId(root, loaded.file.getFileName().toString());
-    final Path dir = root.resolve(id);
+    checkOutputRoot(root);
+    final Path dir = reserveImportDir(root, loaded.file.getFileName().toString());
+    final String id = dir.getFileName().toString();
     final Path src = dir.resolve("source");
     final String copyName = slug(loaded.file.getFileName().toString()) + ".glb";
-    Files.createDirectories(src);
-    final Path copy = src.resolve(copyName);
-    Files.copy(loaded.file, copy, StandardCopyOption.REPLACE_EXISTING);
-    if(!sha256(Files.readAllBytes(copy)).equals(loaded.sha256)) {
-      throw new IOException("The source copy does not match the original (file changed while importing?).");
+    try {
+      Files.createDirectory(src);
+      final Path copy = src.resolve(copyName);
+      Files.copy(loaded.file, copy);
+      if(!sha256(Files.readAllBytes(copy)).equals(loaded.sha256)) {
+        throw new IOException("The source copy does not match the original (file changed while importing?).");
+      }
+      final String display = loaded.file.getFileName().toString();
+      final Baked baked = bake(loaded.mesh, placement, id, display, loaded.sha256);
+      final Imported imp = new Imported(id, dir, placement, display, loaded.sha256, copy, loaded.file.toString(), baked);
+      write(imp, loaded);
+      return imp;
+    } catch(final Throwable t) {
+      deleteRecursivelyQuietly(dir);
+      if(t instanceof IOException io) throw io;
+      if(t instanceof RuntimeException re) throw re;
+      throw (Error)t;
     }
-    final String display = loaded.file.getFileName().toString();
-    final Baked baked = bake(loaded.mesh, placement, id, display, loaded.sha256);
-    final Imported imp = new Imported(id, dir, placement, display, loaded.sha256, copy, loaded.file.toString(), baked);
-    write(imp, loaded);
-    return imp;
+  }
+
+  private static Path reserveImportDir(final Path root, final String fileName) throws IOException {
+    while(true) {
+      try {
+        return Files.createDirectory(root.resolve(uniqueId(root, fileName)));
+      } catch(final java.nio.file.FileAlreadyExistsException ignored) {
+        // Another importer reserved this id after the existence check.
+      }
+    }
   }
 
   /** Writes new bytes for an existing import folder (same id; the previous baked files of this folder are replaced, the source copy is untouched). */
   public static Imported update(final Imported existing, final Loaded loaded, final Placement placement) throws IOException {
     checkOutputRoot(existing.dir);
+    rejectLinkOrJunction(existing.dir, "import folder");
     if(!loaded.ok() || !loaded.sha256.equals(existing.sourceSha256)) {
       throw new IOException("The source copy of this import is missing or has changed; it cannot be updated.");
     }
@@ -1160,12 +1276,54 @@ public final class StudioWeaponImporter {
     return imp;
   }
 
-  private static void write(final Imported imp, final Loaded loaded) throws IOException {
-    Files.createDirectories(imp.weaponDir);
-    writeAtomic(imp.weaponDir.resolve("mesh.trls"), imp.baked.meshTrls);
-    writeAtomic(imp.weaponDir.resolve("basecolor.png"), imp.baked.png);
-    writeAtomic(imp.weaponDir.resolve("attach.json"), imp.baked.attachJson);
-    writeAtomic(imp.weaponDir.resolve("manifest.json"), imp.baked.manifestJson);
+  private static synchronized void write(final Imported imp, final Loaded loaded) throws IOException {
+    checkOutputRoot(imp.dir);
+    rejectLinkOrJunction(imp.dir, "import folder");
+    Files.createDirectories(imp.dir);
+    final Path lockPath = imp.dir.resolve(".weapon-import.lock");
+    rejectLinkOrJunction(lockPath, "lock file");
+    try(var lockChannel = java.nio.channels.FileChannel.open(lockPath,
+          java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        var ignoredLock = lockChannel.lock()) {
+      publishLocked(imp, loaded);
+    }
+  }
+
+  private static void publishLocked(final Imported imp, final Loaded loaded) throws IOException {
+    final Path weaponStaging = imp.dir.resolve("weapon.staging");
+    final Path weaponBackup = imp.dir.resolve("weapon.bak");
+    final Path importJson = imp.dir.resolve("import.json");
+    final Path importStaging = imp.dir.resolve("import.json.staging");
+    rejectLinkOrJunction(importJson, "import manifest");
+    deleteRecursively(weaponStaging);
+    Files.deleteIfExists(importStaging);
+    if(Files.exists(weaponBackup, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      rejectLinkOrJunction(weaponBackup, "backup folder");
+      rejectLinkOrJunction(imp.weaponDir, "weapon folder");
+      final Path liveManifest = imp.weaponDir.resolve("manifest.json");
+      rejectLinkOrJunction(liveManifest, "weapon manifest");
+      final var previous = JsonParser.parseString(Files.readString(importJson)).getAsJsonObject();
+      final String committedSha = previous.getAsJsonObject("output").get("manifest_sha256").getAsString();
+      if(Files.isRegularFile(liveManifest, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        && sha256(Files.readAllBytes(liveManifest)).equals(committedSha)) {
+        deleteRecursively(weaponBackup);
+      } else {
+        final Path backupManifest = weaponBackup.resolve("manifest.json");
+        rejectLinkOrJunction(backupManifest, "backup manifest");
+        if(!sha256(Files.readAllBytes(backupManifest)).equals(committedSha)) {
+          throw new IOException("The interrupted weapon publication has no matching committed backup.");
+        }
+        deleteRecursively(imp.weaponDir);
+        moveReplace(weaponBackup, imp.weaponDir);
+      }
+    }
+    Files.createDirectory(weaponStaging);
+    writeDurable(weaponStaging.resolve("mesh.trls"), imp.baked.meshTrls);
+    writeDurable(weaponStaging.resolve("basecolor.png"), imp.baked.png);
+    writeDurable(weaponStaging.resolve("attach.json"), imp.baked.attachJson);
+    writeDurable(weaponStaging.resolve("manifest.json"), imp.baked.manifestJson);
+
     final JsonObject o = new JsonObject();
     o.addProperty("format", FORMAT);
     o.addProperty("version", 1);
@@ -1200,14 +1358,60 @@ public final class StudioWeaponImporter {
     out.add("extent_m", floats(imp.baked.extentM));
     o.add("output", out);
     o.addProperty("conventions", "v' = R*s*(v-g)+t in glTF/Studio source frame (+Y up, metres); mesh.trls = diag(1,-1,-1)*v'*" + (int)UNITS_PER_METRE + "; mesh origin = grip point; shaft_axis_local is native (flipped).");
-    writeAtomic(imp.dir.resolve("import.json"), (GSON.toJson(o) + "\n").getBytes(StandardCharsets.UTF_8));
+    writeDurable(importStaging, (GSON.toJson(o) + "\n").getBytes(StandardCharsets.UTF_8));
+
+    boolean movedLiveToBak = false;
+    boolean movedStagingToLive = false;
+    try {
+      if(Files.exists(imp.weaponDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        rejectLinkOrJunction(imp.weaponDir, "weapon folder");
+        moveReplace(imp.weaponDir, weaponBackup);
+        movedLiveToBak = true;
+      }
+      moveReplace(weaponStaging, imp.weaponDir);
+      movedStagingToLive = true;
+      final Runnable hook = beforePublishCommitHook;
+      if(hook != null) {
+        hook.run();
+      }
+      moveReplace(importStaging, importJson);
+    } catch(final Throwable t) {
+      try {
+        if(movedStagingToLive && Files.exists(imp.weaponDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+          deleteRecursivelyQuietly(imp.weaponDir);
+        }
+        if(movedLiveToBak && Files.exists(weaponBackup, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+          && !Files.exists(imp.weaponDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+          moveReplace(weaponBackup, imp.weaponDir);
+        }
+      } catch(final Throwable rollbackFailure) {
+        t.addSuppressed(rollbackFailure);
+      } finally {
+        deleteRecursivelyQuietly(weaponStaging);
+        try {
+          Files.deleteIfExists(importStaging);
+        } catch(final IOException ignored) {
+          // best-effort cleanup
+        }
+      }
+      if(t instanceof IOException io) throw io;
+      if(t instanceof RuntimeException re) throw re;
+      throw (Error)t;
+    }
+    // The manifest move committed the update. A failed cleanup must never roll it back.
+    deleteRecursivelyQuietly(weaponBackup);
   }
 
   /** True when the folder looks like one of our imports (import.json with our format). */
   public static boolean isImportDir(final Path dir) {
     try {
+      if(dir == null || isReparseOrLink(dir)) {
+        return false;
+      }
       final Path f = dir.resolve("import.json");
-      return Files.isRegularFile(f) && FORMAT.equals(JsonParser.parseString(Files.readString(f)).getAsJsonObject().get("format").getAsString());
+      return Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        && !isReparseOrLink(f)
+        && FORMAT.equals(JsonParser.parseString(Files.readString(f)).getAsJsonObject().get("format").getAsString());
     } catch(final Exception e) {
       return false;
     }
@@ -1215,21 +1419,56 @@ public final class StudioWeaponImporter {
 
   /** Reopens a saved import: reads import.json, re-reads the source copy, re-bakes, and verifies that the weapon files on disk are exactly what the placement produces. */
   public static Imported open(final Path dir) throws IOException {
+    rejectLinkOrJunction(dir, "import folder");
     if(!isImportDir(dir)) {
       throw new IOException("Not an imported weapon folder (no valid import.json): " + dir);
     }
-    final JsonObject o = JsonParser.parseString(Files.readString(dir.resolve("import.json"))).getAsJsonObject();
+    final Path dirReal = dir.toRealPath().normalize();
+    final Path importFile = dir.resolve("import.json");
+    rejectLinkOrJunction(importFile, "import manifest");
+    if(!importFile.toRealPath().normalize().getParent().equals(dirReal)) {
+      throw new IOException("import.json resolves outside the import folder: " + importFile);
+    }
+    final JsonObject o = JsonParser.parseString(Files.readString(importFile)).getAsJsonObject();
     if(o.get("version").getAsInt() != 1) {
       throw new IOException("Unsupported imported weapon version " + o.get("version"));
     }
     final String id = o.get("id").getAsString();
-    if(!id.equals(dir.getFileName().toString())) {
+    if(id.contains("/") || id.contains("\\") || id.contains("..") || !id.equals(dir.getFileName().toString())) {
       throw new IOException("The import id '" + id + "' does not match its folder name.");
     }
     final JsonObject s = o.getAsJsonObject("source");
-    final Path copy = dir.resolve(s.get("copy").getAsString()).normalize();
-    if(!copy.startsWith(dir.toAbsolutePath().normalize()) || !Files.isRegularFile(copy)) {
+    final String copySpec = s.get("copy").getAsString();
+    final Path relCopy;
+    try {
+      relCopy = Path.of(copySpec);
+    } catch(final RuntimeException e) {
+      throw new IOException("Invalid source copy path in import.json: " + copySpec, e);
+    }
+    if(copySpec.isEmpty() || copySpec.startsWith("/") || copySpec.startsWith("\\") || relCopy.isAbsolute()) {
+      throw new IOException("Source copy path must be relative: " + copySpec);
+    }
+    for(final Path seg : relCopy) {
+      final String segStr = seg.toString();
+      if(segStr.equals(".") || segStr.equals("..")) {
+        throw new IOException("Source copy path traversal is not allowed: " + copySpec);
+      }
+    }
+    Path walk = dir;
+    for(final Path seg : relCopy) {
+      walk = walk.resolve(seg);
+      if(Files.exists(walk, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        rejectLinkOrJunction(walk, "source path");
+      }
+    }
+    final Path normDir = dir.toAbsolutePath().normalize();
+    final Path copy = normDir.resolve(relCopy).normalize();
+    if(!copy.startsWith(normDir) || copy.equals(normDir) || !Files.isRegularFile(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
       throw new IOException("The source copy is missing: " + copy);
+    }
+    rejectLinkOrJunction(copy, "source copy");
+    if(!copy.toRealPath().normalize().startsWith(dirReal)) {
+      throw new IOException("Source copy resolves outside the import folder: " + copy);
     }
     final Loaded loaded = load(copy);
     if(!loaded.ok()) {
@@ -1241,11 +1480,27 @@ public final class StudioWeaponImporter {
     final Placement placement = Placement.fromJson(o.getAsJsonObject("placement"));
     final Baked baked = bake(loaded.mesh, placement, id, o.get("display_name").getAsString(), loaded.sha256);
     final Path weapon = dir.resolve("weapon");
-    final String onDisk = Files.isRegularFile(weapon.resolve("manifest.json")) ? sha256(Files.readAllBytes(weapon.resolve("manifest.json"))) : "";
-    if(!onDisk.equals(baked.manifestSha256)) {
-      throw new IOException("The saved weapon files do not match import.json (edited outside Studio?). Re-import the source GLB.");
+    rejectLinkOrJunction(weapon, "weapon folder");
+    if(Files.exists(weapon, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !weapon.toRealPath().normalize().startsWith(dirReal)) {
+      throw new IOException("Weapon folder resolves outside the import folder: " + weapon);
     }
+    verifyBakedFile(weapon.resolve("manifest.json"), baked.manifestJson);
+    verifyBakedFile(weapon.resolve("mesh.trls"), baked.meshTrls);
+    verifyBakedFile(weapon.resolve("basecolor.png"), baked.png);
+    verifyBakedFile(weapon.resolve("attach.json"), baked.attachJson);
     return new Imported(id, dir, placement, o.get("display_name").getAsString(), loaded.sha256, copy, s.has("original_path") ? s.get("original_path").getAsString() : "", baked);
+  }
+
+  private static void verifyBakedFile(final Path file, final byte[] expected) throws IOException {
+    rejectLinkOrJunction(file, "weapon payload");
+    if(Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(file) == expected.length) {
+      try(var source = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if(java.util.Arrays.equals(source.readNBytes(expected.length + 1), expected)) {
+          return;
+        }
+      }
+    }
+    throw new IOException("The saved weapon file " + file.getFileName() + " does not match the imported source and placement. Re-import the source GLB.");
   }
 
   /** The import folders under {@code root}, newest name last; folders that are not imports are ignored. */
@@ -1263,10 +1518,45 @@ public final class StudioWeaponImporter {
 
   // ------------------------------------------------------------------ helpers
 
-  private static void writeAtomic(final Path target, final byte[] bytes) throws IOException {
-    final Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-    Files.write(tmp, bytes);
-    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+  private static void writeDurable(final Path target, final byte[] bytes) throws IOException {
+    try(var ch = java.nio.channels.FileChannel.open(target,
+          java.nio.file.StandardOpenOption.CREATE_NEW,
+          java.nio.file.StandardOpenOption.WRITE,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      final ByteBuffer buf = ByteBuffer.wrap(bytes);
+      while(buf.hasRemaining()) {
+        ch.write(buf);
+      }
+      ch.force(true);
+    }
+  }
+
+  private static void moveReplace(final Path source, final Path target) throws IOException {
+    Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+  }
+
+  private static void deleteRecursively(final Path root) throws IOException {
+    if(root == null || !Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+      return;
+    }
+    if(!Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS) || isReparseOrLink(root)) {
+      Files.deleteIfExists(root);
+      return;
+    }
+    try(Stream<Path> s = Files.list(root)) {
+      for(final Path child : s.toList()) {
+        deleteRecursively(child);
+      }
+    }
+    Files.deleteIfExists(root);
+  }
+
+  private static void deleteRecursivelyQuietly(final Path root) {
+    try {
+      deleteRecursively(root);
+    } catch(final IOException ignored) {
+      // cleanup inside catch must preserve primary failure
+    }
   }
 
   static String sha256(final byte[] b) {

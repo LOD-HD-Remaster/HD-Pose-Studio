@@ -1,7 +1,7 @@
 {
     "format":  "hd-pose-studio-native-battle-profiles",
     "version":  1,
-    "scope":  "battle only, original characters Albert, Lavitz, Haschel, Kongol, Meru, Rose, Shana, Miranda; read-only reference data; not used by the game engine; contains no model-specific calibration, wrist limits, skin weights or corrections; Dart V2 and Dragoon forms are not replacement targets",
+    "scope":  "normal-form native battle characters; read-only reference data without imported-model calibration, weights or corrections",
     "roles":  [
                   "LeftForeArm",
                   "RightForeArm",
@@ -20,6 +20,65 @@
                   "RightUpLeg"
               ],
     "profiles":  [
+                     {
+                         "id": "dart",
+                         "display_name": "Dart",
+                         "char_id": 0,
+                         "native_file": "characters/dart/models/combat/32",
+                         "native_sha256": "c8b7ebc75104ccc9fe00f38f51a044b90bdf45fff33d41980f520a41754e30be",
+                         "native_fingerprint": "e7d3a079f1398a89081bfdd4f25949638ca379772aa1bd5747ab89d74451b63a",
+                         "native_parts": 17,
+                         "role_parts": {
+                             "LeftForeArm": 0,
+                             "RightForeArm": 1,
+                             "Spine1": 2,
+                             "LeftFoot": 3,
+                             "RightFoot": 4,
+                             "LeftHand": 5,
+                             "RightHand": 6,
+                             "Neck": 7,
+                             "Hips": 8,
+                             "LeftLeg": 10,
+                             "RightLeg": 11,
+                             "LeftArm": 12,
+                             "RightArm": 13,
+                             "LeftUpLeg": 15,
+                             "RightUpLeg": 16
+                         },
+                         "hips_part": 8,
+                         "hand_parts": {
+                             "left": 5,
+                             "right": 6
+                         },
+                         "left_right": {
+                             "convention": "first part of each left/right pair is the character left",
+                             "confirmed_by": "native battle clip chains and rigid sword on right hand; retained Dart V2 role names"
+                         },
+                         "non_driver_parts": [
+                             {
+                                 "kind": "left pauldron",
+                                 "part": 9
+                             },
+                             {
+                                 "kind": "weapon (sword)",
+                                 "part": 14
+                             }
+                         ],
+                         "weapon": {
+                             "family": "sword",
+                             "parts": [
+                                 14
+                             ],
+                             "primary_hand": "right",
+                             "capabilities": [
+                                 "native_prop_part"
+                             ]
+                         },
+                         "sources": [
+                             "qualified retail characters/dart/models/combat/32",
+                             "AI_Models/Dart/Battle/Derivatives/battle-bind-v1/bind.json"
+                         ]
+                     },
                      {
                          "id":  "albert",
                          "display_name":  "Albert",

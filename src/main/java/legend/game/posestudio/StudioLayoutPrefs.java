@@ -26,6 +26,9 @@ public final class StudioLayoutPrefs {
   public boolean timelineCollapsedExplicit = false;
   public int selectedTab = 0;
   public String selectedTabId = "";
+  /** True until the user drags the timeline divider: the timeline then takes the height its content needs. */
+  public boolean timelineAuto = true;
+  public boolean blendingExpanded = false;
 
   public static Path defaultPath() {
     return Path.of(System.getProperty("user.home"), ".hd-pose-studio", "layout.json");
@@ -58,6 +61,9 @@ public final class StudioLayoutPrefs {
       if(o.has("timeline_collapsed_explicit")) p.timelineCollapsedExplicit = o.get("timeline_collapsed_explicit").getAsBoolean();
       if(o.has("selected_tab")) p.selectedTab = Math.max(0, Math.min(3, o.get("selected_tab").getAsInt()));
       if(o.has("selected_tab_id")) p.selectedTabId = o.get("selected_tab_id").getAsString();
+      if(o.has("blending_expanded")) p.blendingExpanded = o.get("blending_expanded").getAsBoolean();
+      // A layout saved before this setting existed keeps its divider only if the user had moved it from the old default.
+      p.timelineAuto = o.has("timeline_auto") ? o.get("timeline_auto").getAsBoolean() : Math.abs(p.timelineDivider - 0.70) < 0.002;
     } catch(final Exception ignored) {
       return new StudioLayoutPrefs();
     }
@@ -87,6 +93,8 @@ public final class StudioLayoutPrefs {
       o.addProperty("timeline_collapsed", p.timelineCollapsed);
       o.addProperty("timeline_collapsed_explicit", p.timelineCollapsedExplicit);
       o.addProperty("selected_tab", p.selectedTab);
+      o.addProperty("timeline_auto", p.timelineAuto);
+      o.addProperty("blending_expanded", p.blendingExpanded);
       if(p.selectedTabId != null && !p.selectedTabId.isBlank()) {
         o.addProperty("selected_tab_id", p.selectedTabId);
       }
