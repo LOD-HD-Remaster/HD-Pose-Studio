@@ -2,86 +2,59 @@
 
 > Unofficial, noncommercial community animation editor for *The Legend of Dragoon* HD remaster.
 
-Download from the **[v0.3.1-beta release](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/tag/v0.3.1-beta)**: Studio `65,223,643` bytes, companion `114,914,598` bytes.
+Download from the **[v0.3.1-beta release](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/tag/v0.3.1-beta)** (Studio `62.2 MiB`, optional Companion `109.6 MiB`).
 
-[First steps](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/STUDIO_FIRST_STEPS.md) · [Live Game](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/LIVE_GAME.md) · [Known limitations](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/KNOWN_LIMITATIONS.md) · [Build from source](BUILD.md) · [License](LICENSE) · [Credits](CREDITS) · [Third-party notices](THIRD_PARTY.md) · [Companion Engine source](https://github.com/LOD-HD-Remaster/Severed-Chains-HD/tree/studio-v0.3.1-beta-live-engine)
+[First Steps](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/STUDIO_FIRST_STEPS.md) · [Live Game](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/LIVE_GAME.md) · [Known Limitations](https://github.com/LOD-HD-Remaster/LOD-HD-Documentation/blob/main/KNOWN_LIMITATIONS.md) · [Build from Source](BUILD.md) · [License](LICENSE) · [Credits](CREDITS) · [Third-Party Notices](THIRD_PARTY.md) · [Companion Engine Source](https://github.com/LOD-HD-Remaster/Severed-Chains-HD/tree/studio-v0.3.1-beta-live-engine)
 
-## What changed since v0.3-beta
+> **Beta Scope:** Custom character import and in-game replacement currently support **Dart only** (battle normal form and 9 supported field models). Other party members available for Studio-side calibration in `v0.2-beta` are not active for import in `v0.3.1-beta`.
 
-- **HD play uses the current Player, v0.1.2-beta.** v0.3-beta asked for the superseded v0.1.0-beta. You no longer need it.
-- The companion installs beside the v0.3 one and copies your saves, packages, corrections and settings.
-- The companion now carries third-party licences and notices, and their source is a separate download.
-- Studio itself has no new features. Instructions and the Academy pages about setup were updated.
+---
 
-## Before you download
+## Which File Should I Download?
 
-- **HD in the game needs LOD HD Player [v0.1.2-beta](https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.2-beta).** Studio itself does not need a Player.
-- **New character import is for Dart only** (battle normal form, or standing field form), and the game activates only Dart packages. v0.2-beta offered other characters for Studio-side calibration; v0.3 does not.
-- **Studio does not find a running game by itself.** Connect it by hand, as described below.
+| File | Size | Do I need it? | What it is |
+| --- | ---: | --- | --- |
+| **[`HD-Pose-Studio-v0.3.1-beta-win64.zip`](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/download/v0.3.1-beta/HD-Pose-Studio-v0.3.1-beta-win64.zip)** | 62.2 MiB | **Yes (Everyone)** | Main Studio app + bundled Java + Interactive Academy v26.1. |
+| **[`HD-Pose-Studio-v0.3.1-beta-live-engine-win64.zip`](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/download/v0.3.1-beta/HD-Pose-Studio-v0.3.1-beta-live-engine-win64.zip)** | 109.6 MiB | **Optional (In-game play)** | Companion runtime to test packaged Dart models, corrections, and Live Game. |
 
-## What v0.3 added since v0.2-beta
+<details>
+<summary><strong>Other Downloads (Standalone Academy, Source Archives &amp; Checksums)</strong></summary>
 
-- **Import your own character for Dart.** Bring in a rigged model, assign it to Dart's battle or field form, calibrate it, and check it with diagnostics before using it.
-- **Replace Dart in the game.** Build a package from a calibrated import and activate it for Play HD, in battle or in nine supported field models. Roll it back at any time. Play Native always shows the original.
-- **Package your corrections.** Pick saved game exports from a list. Incompatible, conflicting, linked or oversized files are not selected or read.
-- **Safer editing.** Auto Key shows whether it is recording. Keying while a correction is blended no longer weakens it. Uncommitted drafts are kept and never exported.
-- **Simpler layout.** Two rows of inspector tabs, shorter captions, quick buttons for import and packaging, and a history of status messages.
-- **Interactive Academy** covers import, calibration, packaging and the game connection.
+- `HD-Pose-Studio-v0.3.1-beta-academy-v26.1-learner.zip` (14.2 MiB) — Standalone offline Interactive Academy v26.1 (already bundled inside `win64.zip`).
+- `HD-Pose-Studio-v0.3.1-beta-studio-source.zip` (2.6 MiB) — Studio source ([`v0.3.1-beta`](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/tree/v0.3.1-beta)).
+- `HD-Pose-Studio-v0.3.1-beta-engine-source.zip` (2.8 MiB) — Companion Engine source ([`studio-v0.3.1-beta-live-engine`](https://github.com/LOD-HD-Remaster/Severed-Chains-HD/tree/studio-v0.3.1-beta-live-engine)).
+- `HD-Pose-Studio-v0.3.1-beta-companion-third-party-source.zip` (74.6 MiB) — Corresponding source for bundled companion libraries (FFmpeg, LAME, OpenAL Soft, OpenJFX, Mod Loader, Script Recompiler, Dig Dabas).
+- `HD-Pose-Studio-v0.3.1-beta-SHA256SUMS.txt` — SHA-256 checksums for all release archives.
 
-## Downloads
+</details>
 
-| File | What it is |
-|---|---|
-| `HD-Pose-Studio-v0.3.1-beta-win64.zip` | Studio with the Academy. Java is bundled. |
-| `HD-Pose-Studio-v0.3.1-beta-live-engine-win64.zip` | Companion game runtime that plays your packages and corrections. |
-| `HD-Pose-Studio-v0.3.1-beta-academy-v26.1-learner.zip` | The Academy alone. Studio already contains it. |
-| `…-studio-source.zip`, `…-engine-source.zip` | Source of the two programs. |
-| `…-companion-third-party-source.zip` | Source of third-party libraries bundled in the companion: FFmpeg, LAME, OpenAL Soft, OpenJFX, Mod Loader, Script Recompiler and Dig Dabas. |
-| `…-SHA256SUMS.txt` | Checksums of the files above. |
+---
 
-## Install Studio
+## Quick Start: Choose Your Setup
 
-1. Unzip into a new, writable folder with a plain (ASCII) path. Do not unzip over an older Studio, into Program Files, or into a game folder.
-2. Download the Studio Starter Assets (`M3-4B1_STUDIO_STARTER_ASSETS.zip`) from [LOD-HD-Assets v0.1.0-beta](https://github.com/LOD-HD-Remaster/LOD-HD-Assets/releases/tag/v0.1.0-beta) and extract them into the folder that contains `HD Pose Studio.exe`.
-3. Run **Launch Studio.cmd** and enter your extracted game files folder (the one that contains `SCUS_944.91`). Importing, original animations and packaging need it.
+### Path A: Studio Only (Pose, Calibrate & Interactive Academy)
+*Java is bundled—no Player or separate Java installation is required.*
 
-## Install the companion (to play your changes)
+1. Download [`HD-Pose-Studio-v0.3.1-beta-win64.zip`](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/download/v0.3.1-beta/HD-Pose-Studio-v0.3.1-beta-win64.zip) and unzip it into a new, writable folder with a plain ASCII path (do not unzip over an older Studio, into `Program Files`, or into a game folder).
+2. Download [`M3-4B1_STUDIO_STARTER_ASSETS.zip`](https://github.com/LOD-HD-Remaster/LOD-HD-Assets/releases/download/v0.1.0-beta/M3-4B1_STUDIO_STARTER_ASSETS.zip) from [LOD-HD-Assets v0.1.0-beta](https://github.com/LOD-HD-Remaster/LOD-HD-Assets/releases/tag/v0.1.0-beta) *(current Assets release—distinct from the superseded Player `v0.1.0-beta`)* and extract it into the folder containing `HD Pose Studio.exe`.
+3. Run **`Launch Studio.cmd`** and select your extracted NTSC-U game files folder (containing `SCUS_944.91`).
+4. **First-Launch Check:** Confirm the 3D viewport renders and open the bundled **Interactive Academy** or a starter character before importing a custom `.glb`.
 
-It needs Windows x64 Java 25, your own extracted NTSC-U `files` folder or four disc images, the official Severed Chains 3.0.0 Windows x64 folder and, for HD, Player v0.1.2-beta. Unzip it and run `Setup.cmd`; its README has the details. It installs to `%LOCALAPPDATA%\LOD HD Studio Companion 0.3.1` and does not change your Player.
+### Path B: Play & Live-Preview In-Game (Optional)
+*Requires Windows x64 [Java 25](https://docs.aws.amazon.com/corretto/latest/corretto-25-ug/downloads-list.html), official [Severed Chains 3.0.0 (Windows x64)](https://github.com/Legend-of-Dragoon-Modding/Severed-Chains/releases/tag/release-3.0.0), your NTSC-U game files or four disc images, and [LOD HD Player v0.1.2-beta](https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.2-beta) for HD play.*
 
-**Coming from v0.3-beta:** the companion's Setup copies your saves, packages, corrections and settings and only reads the old installation. For Studio, copy `state` and `library\pose-studio\outputs` from the old Studio folder into the new one, then choose the new corrections folder and companion `state` folder again. For a project made with an imported character, open that character first, then the project.
+1. Download [`HD-Pose-Studio-v0.3.1-beta-live-engine-win64.zip`](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/download/v0.3.1-beta/HD-Pose-Studio-v0.3.1-beta-live-engine-win64.zip), extract it, and run **`Setup.cmd`** (uses built-in Windows PowerShell 5.1). It installs to `%LOCALAPPDATA%\LOD HD Studio Companion 0.3.1` without modifying your Player.
+2. In Studio, choose **File → Set Game Corrections Folder…** and select (or create) a `corrections` folder inside the companion's `state` folder before exporting.
+3. **Connect Live Game (manual step in `v0.3.1-beta`):** Start `Live Game.cmd`, switch Studio to **View → Advanced → Live Game**, expand **Live Game diagnostics**, paste the full path to `…\LOD HD Studio Companion 0.3.1\state\.launch\live-session.json` into **Session file (optional)**, press **Enter**, and click **Connect**.
 
-- Before exporting corrections for a package, choose **File → Set Game Corrections Folder…** and select a `corrections` folder inside the companion's `state` folder (create it if needed).
-- **Live Game:** start `Live Game.cmd`. In Studio set View to **Advanced**, open the **Live Game** tab, expand **Live Game diagnostics**, paste the full path of `…\LOD HD Studio Companion 0.3.1\state\.launch\live-session.json` into **Session file (optional)**, press Enter, then choose **Connect**.
+**Upgrading from `v0.3-beta`:** Companion `Setup.cmd` installs side-by-side and copies your saves, packages, corrections, and settings. For Studio, copy `state` and `library\pose-studio\outputs` into the new Studio folder, re-select the corrections and companion `state` folders, and load an imported character before opening its saved project.
 
-## What was and was not checked
+---
 
-Checked for v0.3.1, on one machine:
+## Beta Status & Known Issues
 
-- A fresh Player v0.1.2-beta install, then the companion installed from its `Setup.cmd` over an existing v0.3 companion with sample user files: files copied, old installation unchanged, v0.1.0-beta and altered asset files refused.
-- `Play HD`, `Play Native` and `Live Game` started, and Studio's Live Game client connected to the new engine.
-- Scripted battles with all nine characters' HD models and weapons, a Dart battle replacement, and a draw check of Albert's two field spears. These were set up by a test harness, not reached by playing.
-- Copied v0.3 Studio data: one imported-character project opened after loading its character.
-- Engine release tests (20) and shared Engine–Studio contract checks.
+- Tested on one Windows machine using scripted battle and field checks, fresh Player `v0.1.2-beta` + Companion installs, and `v0.3-beta` upgrade migration. Natural story play, field gameplay by playing, live-preview editing, and unaided new-user walkthroughs have not been verified in this beta.
+- Visual quality of replacement models and corrections has not been formally accepted, and Windows binaries are not code-signed.
+- See the **[v0.3.1-beta release notes](https://github.com/LOD-HD-Remaster/HD-Pose-Studio/releases/tag/v0.3.1-beta)** for the full list of changes, known issues, and detailed qualification record.
 
-Carried over from v0.3-beta, not repeated: the Studio application is the same build, so its automated tests, the independent review of RC4 and the packaged import-to-game run were not rerun.
-
-Not checked:
-
-- No field gameplay by playing, no natural story battle, and no live preview editing in this release.
-- Visual quality of replacement models and corrections has not been formally accepted.
-- No unaided run by a new user, covering import, battle and field, has been recorded.
-- Academy v26 content was accepted at a provisional 94.75/100. Its offline browser checks were run only by the agent that built it; **no independent browser verification** was done. Some lessons show earlier screenshots, and the Albert Harpoon live-preview exercise was not repeated with this companion.
-- The Academy names application build `f4ea92249`. The released Studio contains that same application JAR; only packaging, version number and documents changed afterwards.
-- One Windows file-symlink protection case could not be exercised on the test machine.
-- The app is not code-signed and was tested on one machine.
-
-## Known issues
-
-- The import wizard can stop responding for a few seconds while it prepares animations.
-- A walk correction shows only while walking. Running is the default; on a keyboard, hold Shift.
-- With no animation open, Studio restores the last pose at the next start even if you chose Discard when closing.
-- Once, at 200% display scaling, the Pose inspector showed the previous joint's values. Switching tabs corrected it.
-- Do not reopen a project that holds a view-only draft in an earlier v0.3 build.
-
-This independent fan project uses AI-assisted development and generated replacement artwork. It is unaffiliated with Sony, the original developers and the Severed Chains team. No game data is included. Keep local retail references and exports private.
+*This independent fan project uses AI-assisted development and generated replacement artwork. It is unaffiliated with Sony, the original developers, and the Severed Chains team. No original PS1 game data is included. Keep local retail references and exports private.*
