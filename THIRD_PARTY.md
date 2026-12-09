@@ -13,4 +13,4 @@ The [dependency record](distribution-reference/STUDIO_DEPENDENCY_RECORD.json) li
 | Gson 2.13.2 | [gson](https://github.com/google/gson/tree/gson-parent-2.13.2) | [gson](distribution-reference/licenses/gson) |
 | JOML 1.10.8 | [JOML](https://github.com/JOML-CI/JOML/tree/1.10.8) | [joml](distribution-reference/licenses/joml) |
 
-The Interactive Academy v26 learner archive is bundled unchanged under `academy/`.
+The Interactive Academy v26.1 learner archive is bundled unchanged under `academy/`.

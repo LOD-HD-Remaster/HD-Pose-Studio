@@ -1,5 +1,5 @@
 {
-  "distribution": "HD-Pose-Studio-v0.3-beta-win64.zip",
+  "distribution": "HD-Pose-Studio-v0.3.1-beta-win64.zip",
   "components": [
     {
       "jar": "gson-2.13.2.jar",

@@ -1,4 +1,4 @@
-Third-party notices for HD Pose Studio v0.3-beta
+Third-party notices for HD Pose Studio v0.3.1-beta
 
 lwjgl\    LWJGL 3.4.3 (core, assimp and stb bindings and natives)  https://github.com/LWJGL/lwjgl3
 assimp\   Open Asset Import Library, in the LWJGL assimp natives   https://github.com/assimp/assimp

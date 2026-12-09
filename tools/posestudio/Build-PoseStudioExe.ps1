@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Build the Windows x64 HD Pose Studio v0.3-beta app image and ZIP from the pinned Academy v26 input.
+# Build the Windows x64 HD Pose Studio v0.3.1-beta app image and ZIP from the pinned Academy v26.1 input.
 param(
   [Parameter(Mandatory)][string]$Jdk,
   [Parameter(Mandatory)][string]$AcademyZip,
@@ -11,9 +11,9 @@ $jdkPath = (Resolve-Path -LiteralPath $Jdk).Path
 $academy = (Resolve-Path -LiteralPath $AcademyZip).Path
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
-$academyHash = '6558883c6070e01a81d522cbbc8525f7ef7727d381dd04f6632f9322566b5e5d'
+$academyHash = '17149ead4341a0bb1c3b1d5cee4110244483e4bde3fc05eeb22d483786d2ca05'
 if((Get-FileHash -LiteralPath $academy).Hash -ne $academyHash) {
-  throw 'Use the accepted Academy-v26-Final-Learner.zip. Its SHA-256 must match the frozen learner distribution.'
+  throw 'Use the accepted Academy v26.1 learner ZIP. Its SHA-256 must match the frozen learner distribution.'
 }
 if(Test-Path -LiteralPath $output) { throw "Output directory already exists. Choose a new path: $output" }
 if(-not (Test-Path -LiteralPath (Join-Path $jdkPath 'bin/jpackage.exe') -PathType Leaf) -or
@@ -66,7 +66,7 @@ try {
     '-Dposestudio.home=$ROOTDIR', '-Dposestudio.library=$ROOTDIR/library', '-Duser.home=$ROOTDIR/state',
     '-Dposestudio.rig=$ROOTDIR/library/AI_Models/Kongol/Field/Derivatives/runtime-rig-v3',
     '-Dposestudio.saveDir=$ROOTDIR/state/poses/kongol')
-  $jargs = @('--type', 'app-image', '--name', 'HD Pose Studio', '--app-version', '0.3',
+  $jargs = @('--type', 'app-image', '--name', 'HD Pose Studio', '--app-version', '0.3.1',
     '--input', $jpackageInput, '--module-path', $jpackageMods,
     '--main-jar', 'posestudio.jar',
     '--main-class', 'legend.game.posestudio.PoseStudioMain', '--dest', $output,
@@ -90,7 +90,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package/Launch Studio.cmd'), (J
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'third-party') -Destination (Join-Path $app 'licenses') -Recurse
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($academy, (Join-Path $app 'academy'))
-$zip = Join-Path $output 'HD-Pose-Studio-v0.3-beta-win64.zip'
+$zip = Join-Path $output 'HD-Pose-Studio-v0.3.1-beta-win64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($app, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-Item -LiteralPath $zip | Select-Object FullName, Length
 Get-FileHash -LiteralPath $zip -Algorithm SHA256

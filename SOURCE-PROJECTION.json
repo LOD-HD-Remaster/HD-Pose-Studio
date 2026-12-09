@@ -1,6 +1,6 @@
 {
-  "release": "v0.3-beta",
-  "checkpoint": "869e50099fed03e79b6dfaf8b6f859934d3c4312",
+  "release": "v0.3.1-beta",
+  "checkpoint": "ed08fab7da23f7f69f8be370d077d0dd7cffe7c9",
   "studio_jar_sha256": "e5c5194ff8660651059b4a92891fd5671551610367eae8e54cf2129406bc3209",
   "files": [
     {
@@ -6085,15 +6085,15 @@
     },
     {
       "path": "tools/posestudio/Build-PoseStudioExe.ps1",
-      "sha256": "1e3cacd1f00ebfda3b8bd63ec1e146ee945df101019fdad51590a68f816f906a"
+      "sha256": "d5f160e896c10710c362be7d5f01d1812ea22d6cd02afea3cf268c3745d3406a"
     },
     {
       "path": "tools/posestudio/HOW-TO-USE.txt",
-      "sha256": "2d472eae466a8d09ab0e1b7bdb5835d3734f8ff2478d4dc7b943885e3c69437c"
+      "sha256": "b75f3dcb1013a06e6556f7f5438687ad610271717e5127876e905c8930e03c66"
     },
     {
       "path": "tools/posestudio/RELEASE_NOTES.md",
-      "sha256": "ad96282574552e7edd436510f4b305f3431f2c408b4f263c7f03016d3cde835f"
+      "sha256": "0b1a88bb133b1c4164197ef9751610ed7950a256ea37ad25f7526cc736159f2b"
     },
     {
       "path": "tools/posestudio/Set-LauncherUtf8.ps1",
@@ -6101,7 +6101,7 @@
     },
     {
       "path": "tools/posestudio/USER_MANUAL.md",
-      "sha256": "112e9156ecbfbf9b2e739a70c2b75081bfeceee89b735027d667040e6e019dc2"
+      "sha256": "f178968058a0e47d780f53d2b5efde6ae98d4848a6b66a6aead3e3a6f783dbad"
     },
     {
       "path": "tools/posestudio/package/Launch Studio.cmd",
@@ -6113,7 +6113,7 @@
     },
     {
       "path": "tools/posestudio/third-party/README.txt",
-      "sha256": "980f0de4b4c9b4560bb4acae58c46029f6cccbf0954cffce4b3fbd82a4983ce6"
+      "sha256": "b90719b66968bece3029fa7b36077934ad80cc16e20b33a416fa8d4394c7865d"
     },
     {
       "path": "tools/posestudio/third-party/assimp/LICENSE",

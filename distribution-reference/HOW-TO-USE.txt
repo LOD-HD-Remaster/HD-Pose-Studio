@@ -1,4 +1,4 @@
-HD Pose Studio v0.3-beta with Interactive Academy v26
+HD Pose Studio v0.3.1-beta with Interactive Academy v26.1
 
 INSTALL
   1. Unzip into a new, writable folder with a plain (ASCII) path. Do not unzip
@@ -15,27 +15,26 @@ docs\RELEASE_NOTES.md lists what was and was not checked in this beta.
 
 PLAYING YOUR CHANGES
   The game that uses your packages and corrections is a separate download, the
-  v0.3 companion runtime. Its README explains setup. In the Package tab choose
+  v0.3.1 companion runtime. Its README explains setup. In the Package tab choose
   the companion's "state" folder when you activate a package.
   Before you export corrections, choose File > Set Game Corrections Folder and
   select a "corrections" folder inside that "state" folder (create it if
   needed). Otherwise the Package list stays empty.
   Importing a character and replacing it in the game are for Dart only.
 
-HD NEEDS PLAYER v0.1.0-beta
+HD USES THE CURRENT PLAYER, v0.1.2-beta
   HD characters in the companion come from an installed LOD HD Player
-  v0.1.0-beta. v0.1.1-beta and v0.1.2-beta are not accepted. Install v0.1.0-beta
-  alongside a newer Player (its installer needs PowerShell 7):
-    https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.0-beta
-  By default it installs to %LOCALAPPDATA%\Dart Remaster HD M3-2C. When the
-  companion's Setup asks, give it the "runtime" folder inside that.
+  v0.1.2-beta:
+    https://github.com/LOD-HD-Remaster/Severed-Chains-HD/releases/tag/v0.1.2-beta
+  By default it installs to %LOCALAPPDATA%\LOD HD Player Beta, and the
+  companion's Setup offers it. You do not need an older Player.
 
 LIVE GAME
   Start "Live Game.cmd" in the companion. In Studio set View to Advanced, open
   the Live Game tab and expand "Live Game diagnostics". Enter the full path of
   this file in the "Session file (optional)" box, press Enter, then choose
   Connect. Studio does not find the game by itself.
-    %LOCALAPPDATA%\LOD HD Studio Companion\state\.launch\live-session.json
+    %LOCALAPPDATA%\LOD HD Studio Companion 0.3.1\state\.launch\live-session.json
   Type your real folder in place of %LOCALAPPDATA%.
 
 WHERE THINGS GO
@@ -47,10 +46,20 @@ WHERE THINGS GO
 Studio keeps its own data inside this folder. Files you save or export
 somewhere else, and packages you activate in a game's state folder, stay there.
 
-UPDATE
-  Unzip the new version into a new folder. Copy your work (state and library)
-  across after closing both versions. Keep the old folder until the new one
-  opens your projects.
+UPDATE FROM v0.3-beta
+  1. Close both Studio versions and the game.
+  2. Unzip v0.3.1 into a new folder and extract the Starter Assets into it.
+  3. From the old Studio folder, copy "state" and "library\pose-studio\outputs"
+     (if present) into the same places in the new folder. Copy, do not move.
+  4. Install the v0.3.1 companion. Its Setup copies your saves, packages and
+     corrections from the old companion.
+  5. In Studio choose File > Set Game Corrections Folder again, and in the
+     Package tab choose the new companion's "state" folder. The copied
+     settings still point to the old folders.
+  6. For a project made with an imported character, open that character in
+     Studio first, then open the project. Opened the other way round, Studio
+     may report "No compatible rig" (v0.3-beta does the same).
+  Keep the old folders until the new ones open your projects.
 
 REMOVE
   1. If you activated a replacement in a game, open the Package tab and choose
