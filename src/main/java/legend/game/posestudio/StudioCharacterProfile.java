@@ -558,6 +558,9 @@ public final class StudioCharacterProfile {
     return recalibrate(intakeDir, gameFiles, StudioCharacterIntake.calibrationRevision(intakeDir));
   }
 
+  static final String RECALIBRATION_WARNING = "Animations and corrections saved for the current calibration will not apply to the new one, in Studio or in the game. They are not deleted: "
+    + "the current calibration is kept in this character’s calibration-history folder, so those projects still open on it.";
+
   static StudioCharacterIntake.Calibrated recalibrate(final Path intakeDir, final Path gameFiles, final String revision) throws IOException {
     final StudioCharacterIntake.Intake in = StudioCharacterIntake.open(intakeDir);
     final Data old = read(in.dir);

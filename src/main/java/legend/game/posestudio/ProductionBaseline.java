@@ -151,7 +151,7 @@ public final class ProductionBaseline {
         errors.add("no native keyframe fingerprint");
       }
       if(!"disabled".equals(str(p, "studio_runtime_corrections"))) {
-        errors.add("captured with Pose Studio runtime corrections enabled (the baseline would contain them)");
+        errors.add("captured with LOD Character Studio runtime corrections enabled (the baseline would contain them)");
       }
       final String bindSha = sha256(Files.readAllBytes(rig.rigDir.resolve("bind.json")));
       if(!bindSha.equals(str(p, "rig_bind_sha256"))) {

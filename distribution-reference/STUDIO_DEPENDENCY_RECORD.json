@@ -1,5 +1,5 @@
 {
-  "distribution": "HD-Pose-Studio-v0.3.1-beta-win64.zip",
+  "distribution": "LOD-Character-Studio-v0.3.2-beta-win64.zip",
   "components": [
     {
       "jar": "gson-2.13.2.jar",
@@ -53,8 +53,8 @@
     },
     {
       "jar": "posestudio.jar",
-      "bytes": 1453229,
-      "sha256": "e5c5194ff8660651059b4a92891fd5671551610367eae8e54cf2129406bc3209"
+      "bytes": 1475368,
+      "sha256": "9e8a8eb05b00c8b96cdd864fd05c6994b56b1da35357928f2c580164a092afa4"
     }
   ]
 }

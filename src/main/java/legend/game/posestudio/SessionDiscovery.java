@@ -38,14 +38,22 @@ final class SessionDiscovery {
     }
   }
 
+  /**
+   * The home folder the game registers itself under. The packaged Studio moves its own {@code user.home} inside its application folder, so there it has to look in the Windows profile instead.
+   */
+  static Path gameHome() {
+    final String profile = System.getenv("USERPROFILE");
+    return System.getProperty("posestudio.home") != null && profile != null && !profile.isBlank() ? Path.of(profile) : Path.of(System.getProperty("user.home"));
+  }
+
   /** {@code -Dposestudio.liveRegistry}, else {@code ~/.hd-pose-studio/sessions} (the game's default). */
   static Path defaultRegistryDir() {
     final String p = System.getProperty("posestudio.liveRegistry");
-    return p != null && !p.isBlank() ? Path.of(p) : Path.of(System.getProperty("user.home"), ".hd-pose-studio", "sessions");
+    return p != null && !p.isBlank() ? Path.of(p) : gameHome().resolve(".hd-pose-studio").resolve("sessions");
   }
 
   static Path legacySessionFile() {
-    return Path.of(System.getProperty("user.home"), ".hd-pose-studio", "live-session.json");
+    return gameHome().resolve(".hd-pose-studio").resolve("live-session.json");
   }
 
   /** Scans the registry folder (and {@code legacy}, when not null). A missing folder is an empty result. */

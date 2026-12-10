@@ -1,7 +1,7 @@
 {
-  "release": "v0.3.1-beta",
-  "checkpoint": "ed08fab7da23f7f69f8be370d077d0dd7cffe7c9",
-  "studio_jar_sha256": "e5c5194ff8660651059b4a92891fd5671551610367eae8e54cf2129406bc3209",
+  "release": "v0.3.2-beta",
+  "checkpoint": "79d82bcaea1b854072540b382a3bad1cd2d6aace",
+  "studio_jar_sha256": "9e8a8eb05b00c8b96cdd864fd05c6994b56b1da35357928f2c580164a092afa4",
   "files": [
     {
       "path": "CREDITS",
@@ -13,7 +13,7 @@
     },
     {
       "path": "build.gradle",
-      "sha256": "d693fcd17ac79fb8d73bf403763999dea0506bf9c41d4b1271823ed679fa15be"
+      "sha256": "b31487e6e0641e4c233821bc34c1388434ab077a6dded5a5b33f11970fe0204d"
     },
     {
       "path": "credits.txt",
@@ -1916,6 +1916,10 @@
       "sha256": "3a739a04f6c8b586f132033545d2740276417b36607767bcac11ebd571841688"
     },
     {
+      "path": "src/main/java/legend/game/combat/hd/BattleCharacters.java",
+      "sha256": "66a594519edbbc3f9a375ad0ddce8b3ece6789b84fce8c0a31eb49394aee427a"
+    },
+    {
       "path": "src/main/java/legend/game/combat/hd/DartBattleHdModel.java",
       "sha256": "79dd114e9c0bce7cf470be3f38b87c7a1077cf95de5585435014612c295df3bc"
     },
@@ -1941,7 +1945,7 @@
     },
     {
       "path": "src/main/java/legend/game/combat/hd/ImportedBattlePackageIntegrity.java",
-      "sha256": "4c6edb2127c34ef9dad73f43c154513f0bfacf9a9e55882430e328662bf63785"
+      "sha256": "3b50416d985352417abd94e5edc2a83b7c0a32490f9e542182b8fb08dbbdeb41"
     },
     {
       "path": "src/main/java/legend/game/combat/hd/RigBattleHdModel.java",
@@ -1953,7 +1957,7 @@
     },
     {
       "path": "src/main/java/legend/game/combat/hd/UserBattleReplacement.java",
-      "sha256": "e3dc35cfa22c3c6cc0506d3bd2d3756a161a7e67772c4e84f6f8168a0c978547"
+      "sha256": "d5c923d08d044d18fb3ab81ac5e0d10dbb07084d5b9fe17852d3895811a9ec70"
     },
     {
       "path": "src/main/java/legend/game/combat/hd/UserFieldReplacement.java",
@@ -3841,7 +3845,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/CharacterImportUi.java",
-      "sha256": "db2b6776ce81e25258e094f6c426408e4fc2d830544cc851f4ac2fb7d132b291"
+      "sha256": "cbff30f398d153b25ea4a41a3ec15bf16074c0d3a187836d13b4b7580880eb01"
     },
     {
       "path": "src/main/java/legend/game/posestudio/CoverageModel.java",
@@ -3853,7 +3857,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/CoverageReport.java",
-      "sha256": "5dfc746aba7b7276806393eef546e5677df15baaf0bf28cc8e6bd53ce320a912"
+      "sha256": "b33dc914cf8b5fbc5139828f69308cf53d378c5e80f642e0e54ac43904c82ed5"
     },
     {
       "path": "src/main/java/legend/game/posestudio/CoverageStore.java",
@@ -3869,23 +3873,23 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerDetails.java",
-      "sha256": "d8428ff14618c5109220dded80f5bb15fdf68080862ba4f7846304fadbdd9ff4"
+      "sha256": "5946bc88b37b0aae6aa0334a96d10fea433deeb77bce451c3e7b3bad91d91653"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerIndex.java",
-      "sha256": "018c80c68741f458abb5de4d53457e8fe5138805d804a57617ba3b470e9434b4"
+      "sha256": "69bb07d0a359cf94e36f49357eb9e677f385f31d248b2355309b7dcde56f01a6"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerIndexBuilder.java",
-      "sha256": "ef08755760fa7a95ea0e100a177ebe47a5c395dee9ae9ebd6cd35bb7903449c7"
+      "sha256": "8f566d38d47e822e87e3cddd05cd89a957a34e36b2fd8dea2e71d1ca248654c9"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerLive.java",
-      "sha256": "23aacea070925162f3c3bc909b12f4a961676c242ad7567bbe821edf22963c79"
+      "sha256": "527725424a6ee1ae007c9a9b02b0572c17719d0c297b86053a7470dd51761b06"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerOpen.java",
-      "sha256": "94ce2fcf754837c7a00f6d56a8507ba002c43b845d703738ec802bfd32814134"
+      "sha256": "53cd6db580476f65bb549374b956f8c01dcdc6a89327479463b8d03e657edd12"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ExplorerSearch.java",
@@ -3897,7 +3901,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/ImportedCharacterPanel.java",
-      "sha256": "a163cb55c290cfa3ed4c8c2bb1daccf76d72bda420a19660b88eb9bb41b4463f"
+      "sha256": "a326c86d54b0a1499395350521e453b4f2b5f62d1a1eeaf36afb841f949c29a2"
     },
     {
       "path": "src/main/java/legend/game/posestudio/InspectorTabBar.java",
@@ -3969,7 +3973,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/PoseStudioApp.java",
-      "sha256": "79035f8913ff3e88ead373ee17222456c84379bfa5aa02feacf722223f2b35ee"
+      "sha256": "f63d5c21e4fc2dceb5020d659456f27b1fb77643ad2ea5b76d38a6a5e094dbc1"
     },
     {
       "path": "src/main/java/legend/game/posestudio/PoseStudioMain.java",
@@ -3977,23 +3981,23 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/PoseStudioView.java",
-      "sha256": "1c11306da15078a5a54b8c567e59bd791ad1806d48b16c39ac0f826324ccb4ad"
+      "sha256": "378f0a200bc40ea36037c3a44c36166ec94e59063d2298af3301cb3963b4ba54"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ProductionBaseline.java",
-      "sha256": "ee2c1ade63c825cfc7dba8d996464198a05ed0b82e4867a9cc25172c8c99b9ee"
+      "sha256": "2a93b4b8a2d10b3710500d257e37d3c5ad9e9e4ac51b365d1aee96e306009615"
     },
     {
       "path": "src/main/java/legend/game/posestudio/ReplaySupport.java",
-      "sha256": "955e677a006fbf2fc0599a84529058f59a675896bd3ea91647778e7c4cc98039"
+      "sha256": "aee86c2fc75da12d918aa2f7b670d4d1a72fb7aede5705066fa80867f06f0ee6"
     },
     {
       "path": "src/main/java/legend/game/posestudio/SceneExplorerPanel.java",
-      "sha256": "eeed4f9595506f01b00c9009c1eb65984bdc4f4978474feaff20aae74d703f8a"
+      "sha256": "1c4f7ad64eb0a155064b418b8afd11debffe4b029ede31ea4148ddf272c8ae6a"
     },
     {
       "path": "src/main/java/legend/game/posestudio/SessionDiscovery.java",
-      "sha256": "ae87a1b04d7a39400199544f47d72405d15be61e2a34221f46dca0229439d23d"
+      "sha256": "514b0e707aa4bdd323541d4b3f0ce7e3fd4961fbaedfe67904e2bdf3a7bd9db4"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioAnimDiagnostics.java",
@@ -4001,7 +4005,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioBattleReplacement.java",
-      "sha256": "485046cd824e261099e46030921d91861da4167e253a839d5e5fdefacf15ed3d"
+      "sha256": "17002e88895661200803028ef40b616676e2b2fbfe6dfac1498091ecf8a6ffc1"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioBusy.java",
@@ -4013,11 +4017,11 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCharacterGlb.java",
-      "sha256": "e9e0680a665f9be58c00ff3f5067f771ff0d7908cb13f1b0a689aac4526ba25a"
+      "sha256": "bdd646760d528960fa3e56bd8acd376028c3b8a4cef00cfaffd210d50c9b13d7"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCharacterIntake.java",
-      "sha256": "470a3e95e237813aad9eca0aeeb0d2555cd796237bca901bcadd7ff863d99b88"
+      "sha256": "9a66b3dfe19eccdf71e59f03ead528cd4044f0438be6524d6b54891e6363964b"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCharacterMapper.java",
@@ -4025,15 +4029,15 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCharacterPackage.java",
-      "sha256": "c51313b5422ce6c6a5d6c11bf04d1d92e245e9166ea77c095fd859200be713d4"
+      "sha256": "b4d67029dda3a356324ef07f8f6396e1d94fbbefbf7f9197b7e173266d27b3e5"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCharacterProfile.java",
-      "sha256": "93ee10f219b8b10d9be77307321ec27aa4e0abb0aa1b1ab10e40d0ecf147aebe"
+      "sha256": "a952defd6cb59c704acd01d582d0634da99f279cbe0c45883e75ecbafb928b48"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioClip.java",
-      "sha256": "d3ca297548885ef1b7d034445d5ef1cc3d52e9d676c8649e203aad2787061238"
+      "sha256": "f5dae88d48d3b3f2b95f71e71a1ecb8da160d8948efd571f239a177138e2548a"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioClipAssociations.java",
@@ -4042,6 +4046,10 @@
     {
       "path": "src/main/java/legend/game/posestudio/StudioClipCarryOver.java",
       "sha256": "0665ef56abe8c7f2ae5b34032777b99390baac2e8fd5a6dac863abec3910e424"
+    },
+    {
+      "path": "src/main/java/legend/game/posestudio/StudioCompanion.java",
+      "sha256": "98fde5bc8ae3f2bf3bbbf4f2a9a4f6ed37acc4f909c8af4e87302aba884d4059"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioContactApply.java",
@@ -4057,7 +4065,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioCorrectionList.java",
-      "sha256": "768cabd6983011f58c80a99de3b556fc05d96da70e9f8bebc38255a70c3e4ebf"
+      "sha256": "b0d93f557497eb763164bdaba81839a9c34a142cd15a1f00dbb1f05f515b633c"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioDiagnosticsPanel.java",
@@ -4073,7 +4081,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioDocumentAssets.java",
-      "sha256": "ecf522d97ea49ed72d61987159eb32cc2d2aaa148933c80d53dadb30c7743ab0"
+      "sha256": "c2895b100422a295286a4bbf1fa376bc1322c82bab4cbbb7bb1a31fee265b358"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioDualQuaternionSkin.java",
@@ -4117,7 +4125,7 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioNativeClips.java",
-      "sha256": "df32b552d5b645006eb12687a92b1ecde7450b05b6ade3e1f91e7d7c7f2a4f85"
+      "sha256": "e68a66e1b7e4ff41b6f137d7630b98261f09d871da70fcea67593b1eb82c5bec"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioNativeFieldProfiles.java",
@@ -4137,19 +4145,23 @@
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioPackagePanel.java",
-      "sha256": "26dd5fae4fc8ffb031be6e213ccb46822700d0c2572a895c46cd59d94a03c122"
+      "sha256": "960db08d1ea449fe42c6f2eec6921e59a0ec8d14f22542767bfed8ed35f3a526"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioPose.java",
-      "sha256": "7d7f2102016a4892fac8abebe3b5161d5ccd333606601a682ab3f6d3e9194d91"
+      "sha256": "ecd42e4e775757765c482c7360a60c60c07bac1ef1aa4b61c59f5c03c56292a3"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioProjectIO.java",
-      "sha256": "67d7cec3af33e0211aeed906b19404de7c235e5d4352d5fd0ab6f9598d1d9289"
+      "sha256": "46674eb001ac725626d431df70a6519b7fe40a2cfd1482ef116a50dc2211d65c"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioRepairComparison.java",
       "sha256": "0ead46cd978af5eb5d86d7fa639e30f3340f3b365f04365051dda5b5be44abf8"
+    },
+    {
+      "path": "src/main/java/legend/game/posestudio/StudioReplacementsDialog.java",
+      "sha256": "8a3df63e176e9221f2c3c3d7ea46f72c7511a2adbd861c40a047a503ab3a238e"
     },
     {
       "path": "src/main/java/legend/game/posestudio/StudioRig.java",
@@ -6085,11 +6097,11 @@
     },
     {
       "path": "tools/posestudio/Build-PoseStudioExe.ps1",
-      "sha256": "d5f160e896c10710c362be7d5f01d1812ea22d6cd02afea3cf268c3745d3406a"
+      "sha256": "edc1df5e22591bc72c845854825215120154799e4969797983f1d1bf3636ac12"
     },
     {
       "path": "tools/posestudio/HOW-TO-USE.txt",
-      "sha256": "b75f3dcb1013a06e6556f7f5438687ad610271717e5127876e905c8930e03c66"
+      "sha256": "141768f06ebb0de5f5dfbc2b45efecddffe68f8f21289de5ab8b2cad7c60d78c"
     },
     {
       "path": "tools/posestudio/RELEASE_NOTES.md",
@@ -6101,7 +6113,7 @@
     },
     {
       "path": "tools/posestudio/USER_MANUAL.md",
-      "sha256": "f178968058a0e47d780f53d2b5efde6ae98d4848a6b66a6aead3e3a6f783dbad"
+      "sha256": "65b58b8583b07c37e2ee038d6d7afed5298a39ae3bd7426f18b4ec6201f811a0"
     },
     {
       "path": "tools/posestudio/package/Launch Studio.cmd",
@@ -6109,11 +6121,11 @@
     },
     {
       "path": "tools/posestudio/package/Launch Studio.ps1",
-      "sha256": "db0ef1ae7401ff5cf090914dbfb8d3666f2097b3b82861106385a738990b3c1c"
+      "sha256": "368ec2fea1c7e1653fa2cdf7a22a97404ce8847cc29f32fa2cf98c6da7ff9eb7"
     },
     {
       "path": "tools/posestudio/third-party/README.txt",
-      "sha256": "b90719b66968bece3029fa7b36077934ad80cc16e20b33a416fa8d4394c7865d"
+      "sha256": "4787f534e1c8d96811bdde3608365fbe2041923ebd15b859c409cb092fe22216"
     },
     {
       "path": "tools/posestudio/third-party/assimp/LICENSE",

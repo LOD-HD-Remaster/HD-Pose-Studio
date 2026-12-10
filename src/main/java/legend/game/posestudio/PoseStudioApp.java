@@ -256,7 +256,7 @@ public final class PoseStudioApp extends Application {
       if(active == null) {
         return;
       }
-      if(!active.allowDocumentReplacement("close HD Pose Studio")) {
+      if(!active.allowDocumentReplacement("close LOD Character Studio")) {
         event.consume();
         return;
       }
@@ -281,7 +281,7 @@ public final class PoseStudioApp extends Application {
     if(quiet) {
       System.exit(1);
     }
-    final Alert alert = new Alert(Alert.AlertType.ERROR, "HD Pose Studio could not start:\n" + t + "\n\nDetails were written to pose-studio-error.txt next to the poses.", ButtonType.CLOSE);
+    final Alert alert = new Alert(Alert.AlertType.ERROR, "LOD Character Studio could not start:\n" + t + "\n\nDetails were written to pose-studio-error.txt next to the poses.", ButtonType.CLOSE);
     alert.showAndWait();
     Platform.exit();
   }

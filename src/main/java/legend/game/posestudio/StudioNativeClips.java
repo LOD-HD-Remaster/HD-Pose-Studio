@@ -38,6 +38,8 @@ public final class StudioNativeClips {
   private static final List<Integer> FIELD_COMMON_SLOTS = List.of(0, 1, 2);
   /** Marker carried in {@link ClipSpec#additionId()} by clips of the sword-equipped field form (SECT/DRGN21.BIN/725/66, animations from member 67). */
   public static final String FIELD_SWORD_FORM = "field-sword-form";
+  /** DRGN0 archives of the normal-form bow attacks. */
+  private static final java.util.Map<String, String> BOW_ATTACKS = java.util.Map.of("shana", "4047", "miranda", "4095");
 
   /**
    * One clip the user can pick. {@code form} and {@code content} are set for the whole-game field motions: the field family form that plays the motion and the SHA-256 of its animation file.
@@ -79,6 +81,9 @@ public final class StudioNativeClips {
       }
       if(!this.additionId.isBlank()) {
         return "Additions · " + this.label.substring(0, this.label.lastIndexOf(" (Addition clip"));
+      }
+      if(this.drgnDir.startsWith("DRGN0.BIN/")) {
+        return "Bow attack animations";
       }
       return COMMON_SLOTS.contains(this.slot) ? "Common battle animations" : "Other native animations";
     }
@@ -168,10 +173,20 @@ public final class StudioNativeClips {
         out.add(addition);
       }
     }
-    if("dart".equals(profile.id())) {
+    // Shana and Miranda have no Additions: their shooting animations are one separate archive each (ShanaTemplate / MirandaTemplate).
+    final String bowAttack = BOW_ATTACKS.get(profile.id());
+    if(bowAttack != null) {
+      for(int slot = 0; slot < 64; slot++) {
+        final Path f = files.resolve("SECT").resolve("DRGN0.BIN").resolve(bowAttack).resolve(Integer.toString(slot));
+        if(Files.isRegularFile(f) && matches(f, profile.nativeParts())) {
+          out.add(new ClipSpec("Bow attack clip " + slot, "attack", f, "", slot, "DRGN0.BIN/" + bowAttack));
+        }
+      }
+    }
+    if(legend.game.combat.hd.BattleCharacters.byId(profile.id()) != null) {
       try {
         final var resources = new NativeResourceFiles(files);
-        final String bank = "characters/dart/models/combat";
+        final String bank = "characters/" + profile.id() + "/models/combat";
         final var members = resources.memberMap(bank);
         // The normal combat bank's animation slots precede model member 32.
         for(int slot = 0; slot < 32; slot++) {

@@ -1,6 +1,7 @@
 package legend.game.posestudio;
 
 import legend.game.combat.hd.BattleCalibrationFingerprint;
+import legend.game.combat.hd.BattleCharacters;
 
 /**
  * Phase 9.1 refinement: what the game can actually replay for the loaded character and animation (the facts of the Phase 8.1 replay, not just "a weapon is loaded"). Used only to decide which tools the
@@ -17,13 +18,13 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
   /** Eligibility for correction output is independent of which editing tools the Studio offers. */
   static String correctionProblem(final StudioRig rig, final StudioClip clip, final StudioWeapon weapon) {
     if(rig.imported && !supportsImportedDartAny(rig)) {
-      return "Game replay requires a supported normal Dart battle or Dart field calibration. You can still edit and save a Studio project.";
+      return "Game replay requires a current battle calibration of a playable character, or Dart's field calibration. You can still edit and save a Studio project.";
     }
     if(weapon != null && weapon.imported) {
       return StudioProjectIO.IMPORTED_WEAPON_NO_EXPORT;
     }
-    if(supportsImportedDart(rig) && weapon != null) {
-      return "Imported Dart replays body corrections with the native sword.";
+    if(supportsImportedBattle(rig) && weapon != null) {
+      return "Imported characters replay body corrections; the game places their weapon.";
     }
     if(supportsImportedDartField(rig) && weapon != null) {
       return "Imported field Dart packages carry no weapon.";
@@ -108,13 +109,14 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
     return recorded.equals(rig.calibrationFingerprint) ? null : "This animation was authored for a different calibrated body.";
   }
 
-  static boolean supportsImportedDart(final StudioRig rig) {
-    if(!rig.imported || !rig.isBattleRig || !"dart".equals(rig.importedNativeCharacter) || rig.bindVersion != 3 || rig.jointCount < 40
+  /** An imported, currently calibrated normal battle body of any playable character, built against that character's retail model. */
+  static boolean supportsImportedBattle(final StudioRig rig) {
+    if(!rig.imported || !rig.isBattleRig || rig.bindVersion != 3 || rig.jointCount < 40
       || !BattleCalibrationFingerprint.valid(rig.rigFingerprint) || !BattleCalibrationFingerprint.valid(rig.calibrationFingerprint)) {
       return false;
     }
-    final var dart = StudioNativeProfiles.byId("dart");
-    return dart.nativeSha256().equals(rig.nativeModelSha) && dart.nativeFingerprint().equals(rig.nativeModelFingerprint);
+    final var character = BattleCharacters.byId(rig.importedNativeCharacter);
+    return character != null && character.nativeModelSha256().equals(rig.nativeModelSha) && character.nativeFingerprint().equals(rig.nativeModelFingerprint);
   }
 
   static boolean supportsImportedDartField(final StudioRig rig) {
@@ -132,20 +134,21 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
   }
 
   static boolean supportsImportedDartAny(final StudioRig rig) {
-    return supportsImportedDart(rig) || supportsImportedDartField(rig);
+    return supportsImportedBattle(rig) || supportsImportedDartField(rig);
   }
 
   static String liveImportedProblem(final StudioRig rig, final StudioClip clip, final LiveSnapshot.Instance target) {
     final var identity = target.importedTarget();
-    if(target.charId() != 0 || !"dart".equalsIgnoreCase(target.character()) || target.rigVersion() != 3 || target.targetGeneration() <= 0 || identity.packageId().isBlank()
-      || identity.correctionVersion() != StudioProjectIO.VERSION) {
-      return "The game must be drawing a verified imported Dart battle package with a compatible correction schema.";
+    final var character = BattleCharacters.byId(rig.importedNativeCharacter);
+    if(character == null || target.charId() != character.charId() || !character.id().equalsIgnoreCase(target.character()) || target.rigVersion() != 3 || target.targetGeneration() <= 0
+      || identity.packageId().isBlank() || identity.correctionVersion() != StudioProjectIO.VERSION) {
+      return "The game must be drawing a verified imported " + (character == null ? "character" : character.displayName()) + " battle package with a compatible correction schema.";
     }
     if(!rig.sourceSha.equals(identity.sourceSha()) || !rig.calibrationFingerprint.equals(identity.calibration())) {
       return "The game is drawing a different imported source or rig calibration.";
     }
     if(!rig.nativeModelFingerprint.equals(target.nativeFingerprint()) || !rig.nativeModelSha.equals(identity.nativeModelSha())) {
-      return "The game is drawing a different native Dart model.";
+      return "The game is drawing a different native " + character.displayName() + " model.";
     }
     if(clip != null && (!clip.keyframeFingerprint.equals(target.clipFingerprint()) || clip.keyframeCount() != target.keyCount() || clip.totalFrames != target.totalFrames())) {
       return "The game must be playing this native animation before previewing its correction.";
@@ -165,8 +168,11 @@ public record ReplaySupport(boolean joints, boolean weapon, boolean root, boolea
 
   public static ReplaySupport of(final StudioRig rig, final StudioClip clip, final StudioWeapon weapon) {
     if(rig.imported) {
-      if(supportsImportedDart(rig)) {
-        return new ReplaySupport(true, false, true, false, "Imported Dart · joint and root corrections. Live Game requires the matching imported body and native animation.");
+      if(supportsImportedBattle(rig)) {
+        final var character = BattleCharacters.byId(rig.importedNativeCharacter);
+        // Bow bodies replay joints only, exactly like the built-in Shana and Miranda.
+        return new ReplaySupport(true, false, !character.isBow(), false, "Imported " + character.displayName() + (character.isBow() ? " · joint corrections." : " · joint and root corrections.")
+          + " Live Game requires the matching imported body and native animation.");
       }
       if(supportsImportedDartField(rig)) {
         return new ReplaySupport(true, false, true, true, "Imported Dart (Field) · joint, root and grounding corrections for Dart field packages.");

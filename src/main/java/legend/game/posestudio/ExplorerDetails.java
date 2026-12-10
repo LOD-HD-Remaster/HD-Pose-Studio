@@ -70,16 +70,16 @@ public final class ExplorerDetails {
         }
       }
       case FIELD_ACTOR -> b.append(ExplorerOpen.STATIC_ACTOR_NOTE).append(' ').append(!e.attr("identity_source").isEmpty() ? "The name is " + nameBasis(e.attr("identity_source")) + ". " : "")
-        .append(e.attr("rigDir").isEmpty() ? "Pose Studio has no HD rig for it: it is listed so you can see where the original is used." : "Pose Studio has an existing HD rig for it and can open it.");
+        .append(e.attr("rigDir").isEmpty() ? "LOD Character Studio has no HD rig for it: it is listed so you can see where the original is used." : "LOD Character Studio has an existing HD rig for it and can open it.");
       case FIELD_MODEL -> b.append("One variant of a field model. ")
         .append(e.attr("name_source").isEmpty() || e.attr("name_source").equals("none")
           ? e.title().endsWith("(community name)") ? "Community name, unverified. " : "Name unknown. "
           : "Name verified by this project. ")
-        .append(e.attr("rigDir").isEmpty() ? "Pose Studio has no HD rig for this variant." : "Pose Studio has an HD rig for exactly this variant.");
+        .append(e.attr("rigDir").isEmpty() ? "LOD Character Studio has no HD rig for this variant." : "LOD Character Studio has an HD rig for exactly this variant.");
       case CHARACTER -> b.append("A character with every model variant the inventory knows: field models (scenes), battle models (fights) and imported versions. They are separate files and are not interchangeable.");
-      case BATTLE_MODEL -> b.append(e.has(Label.SUPPORTED) ? "The battle model of this character. Pose Studio has an HD battle rig for it." : "A battle model listed for completeness. " + e.attr("unsupported_reason"));
+      case BATTLE_MODEL -> b.append(e.has(Label.SUPPORTED) ? "The battle model of this character. LOD Character Studio has an HD battle rig for it." : "A battle model listed for completeness. " + e.attr("unsupported_reason"));
       case BATTLE_ANIM -> b.append("An animation of the battle model (the name comes from the community database and is unverified). ").append(e.attr("unavailable_reason"));
-      case BATTLE_CLIP -> b.append("An animation already exported for Pose Studio from the original game files. Opening it shows the original motion on the HD rig, where you can use the usual pose and correction tools.");
+      case BATTLE_CLIP -> b.append("An animation already exported for LOD Character Studio from the original game files. Opening it shows the original motion on the HD rig, where you can use the usual pose and correction tools.");
       case IMPORTED -> b.append("A character you imported into the Studio. It is Studio-only: it is not part of the game. ").append(e.attr("unavailable_reason"));
       case PACKAGE -> b.append("A development package built from an imported character, for the development game only. ").append(e.attr("unavailable_reason"));
       case ENEMY, STAGE -> b.append("Listed for browsing only. ").append(e.attr("unavailable_reason"));

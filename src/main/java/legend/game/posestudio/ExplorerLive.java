@@ -58,7 +58,7 @@ public final class ExplorerLive {
       final boolean rig = model != null && model.has(Label.SUPPORTED);
       final boolean drawn = i.drawSerial() > 0 && i.ageMs() >= 0 && i.ageMs() <= DRAWN_NOW_MS;
       final String basis = i.drawSerial() <= 0 ? "no HD callback recorded" : "last HD callback " + i.ageMs() + " ms ago";
-      final String n = model == null ? "No battle model of this name is in the inventory." : (rig ? "Pose Studio has an HD rig for this character." : "The inventory knows this character but Pose Studio has no rig for it.");
+      final String n = model == null ? "No battle model of this name is in the inventory." : (rig ? "LOD Character Studio has an HD rig for this character." : "The inventory knows this character but LOD Character Studio has no rig for it.");
       actors.add(new Actor(i.id(), i.character(), i.charId(), drawn, basis, i.engineAnimIndex(), i.animationNameStatus(), model == null ? "" : model.id(), rig, n));
     }
     return new View(true, s.domain(), s.domainStatus(), s.sceneText(), note.toString(), List.copyOf(actors), caveat);

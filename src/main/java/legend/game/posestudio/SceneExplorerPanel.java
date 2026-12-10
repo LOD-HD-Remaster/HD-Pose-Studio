@@ -81,7 +81,7 @@ public final class SceneExplorerPanel {
   private final TextField search = new TextField();
   private final TextField exactCut = new TextField(), animationFile = new TextField(), animationSlot = new TextField();
   private final ComboBox<String> discBox = new ComboBox<>(), domainBox = new ComboBox<>(), characterBox = new ComboBox<>();
-  private final CheckBox supportedOnly = new CheckBox("Only what Pose Studio can open");
+  private final CheckBox supportedOnly = new CheckBox("Only what LOD Character Studio can open");
   private final Button refresh = new Button("Refresh index"), cancel = new Button("Cancel");
   private final ProgressBar progress = new ProgressBar(0);
   private final Label progressText = new Label(), status = new Label(), banner = new Label(BANNER), resultCount = new Label();
@@ -93,7 +93,7 @@ public final class SceneExplorerPanel {
   private final Button copyCommand = new Button("Copy export command");
   private final Label liveSummary = new Label(), liveCaveat = new Label();
   private final ListView<ExplorerLive.Actor> liveList = new ListView<>();
-  private final Button liveRefresh = new Button("Refresh from the game"), liveOpen = new Button("Open this character in Pose Studio"), liveCapture = new Button("Capture its current pose"), liveShow = new Button("Show in inventory");
+  private final Button liveRefresh = new Button("Refresh from the game"), liveOpen = new Button("Open this character in LOD Character Studio"), liveCapture = new Button("Capture its current pose"), liveShow = new Button("Show in inventory");
   private final Button liveRecord = new Button("Record battle observation");
   private final Label liveWhy = new Label();
   private final TabPane rightTabs = new TabPane();
@@ -122,7 +122,7 @@ public final class SceneExplorerPanel {
   // ------------------------------------------------------------------------------------------ layout
 
   private void build() {
-    this.stage.setTitle("HD Pose Studio — Scene Explorer");
+    this.stage.setTitle("LOD Character Studio — Scene Explorer");
     this.search.setPromptText("Character, cut number, model fingerprint or animation name");
     this.search.setId("explorer.search");
     this.search.setAccessibleText("Broad inventory search");
@@ -299,7 +299,7 @@ public final class SceneExplorerPanel {
       @Override
       protected void updateItem(final ExplorerLive.Actor a, final boolean empty) {
         super.updateItem(a, empty);
-        this.setText(empty || a == null ? null : a.character() + "  ·  " + (a.rendered() ? "recent HD callback" : "no recent HD callback") + "  ·  " + (a.studioRig() ? "Pose Studio rig available" : "no Pose Studio rig"));
+        this.setText(empty || a == null ? null : a.character() + "  ·  " + (a.rendered() ? "recent HD callback" : "no recent HD callback") + "  ·  " + (a.studioRig() ? "LOD Character Studio rig available" : "no LOD Character Studio rig"));
       }
     });
     this.liveList.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> this.liveSelected(b));

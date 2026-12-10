@@ -1,5 +1,5 @@
 #requires -Version 5.1
-# Build the Windows x64 HD Pose Studio v0.3.1-beta app image and ZIP from the pinned Academy v26.1 input.
+# Build the Windows x64 LOD Character Studio v0.3.2-beta app image and ZIP from the pinned Academy v26.1 input.
 param(
   [Parameter(Mandatory)][string]$Jdk,
   [Parameter(Mandatory)][string]$AcademyZip,
@@ -66,7 +66,7 @@ try {
     '-Dposestudio.home=$ROOTDIR', '-Dposestudio.library=$ROOTDIR/library', '-Duser.home=$ROOTDIR/state',
     '-Dposestudio.rig=$ROOTDIR/library/AI_Models/Kongol/Field/Derivatives/runtime-rig-v3',
     '-Dposestudio.saveDir=$ROOTDIR/state/poses/kongol')
-  $jargs = @('--type', 'app-image', '--name', 'HD Pose Studio', '--app-version', '0.3.1',
+  $jargs = @('--type', 'app-image', '--name', 'LOD Character Studio', '--app-version', '0.3.2',
     '--input', $jpackageInput, '--module-path', $jpackageMods,
     '--main-jar', 'posestudio.jar',
     '--main-class', 'legend.game.posestudio.PoseStudioMain', '--dest', $output,
@@ -79,8 +79,8 @@ try {
   if(Test-Path -LiteralPath $jpackageStage) { Remove-Item -LiteralPath $jpackageStage -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-$app = Join-Path $output 'HD Pose Studio'
-& (Join-Path $PSScriptRoot 'Set-LauncherUtf8.ps1') -Launcher (Join-Path $app 'HD Pose Studio.exe')
+$app = Join-Path $output 'LOD Character Studio'
+& (Join-Path $PSScriptRoot 'Set-LauncherUtf8.ps1') -Launcher (Join-Path $app 'LOD Character Studio.exe')
 $docs = Join-Path $app 'docs'
 New-Item -ItemType Directory -Path $docs | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'USER_MANUAL.md'), (Join-Path $PSScriptRoot 'RELEASE_NOTES.md') -Destination $docs
@@ -90,7 +90,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package/Launch Studio.cmd'), (J
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'third-party') -Destination (Join-Path $app 'licenses') -Recurse
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($academy, (Join-Path $app 'academy'))
-$zip = Join-Path $output 'HD-Pose-Studio-v0.3.1-beta-win64.zip'
+$zip = Join-Path $output 'LOD-Character-Studio-v0.3.2-beta-win64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($app, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 Get-Item -LiteralPath $zip | Select-Object FullName, Length
 Get-FileHash -LiteralPath $zip -Algorithm SHA256

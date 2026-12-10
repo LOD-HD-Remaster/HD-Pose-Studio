@@ -524,61 +524,72 @@ public final class StudioCharacterIntake {
       promotion.requirePreviewed(options.repair(), cal);
     }
     final String domainDir = StudioNativeProfiles.domain(profile);
-    AssetPublication.publish(calRoot, revision, tmp -> {
-      StudioCharacterCalibration.generateRig(tmp.resolve(domainDir).resolve("rig"), read.model, cal, in.id, profile.id());
-      Files.createDirectories(tmp.resolve(domainDir).resolve("clips"));
-      StudioClipCarryOver.carry(calRoot.resolve(domainDir), tmp.resolve(domainDir), profile, gameFiles, in.id);
-      final JsonObject summary = new JsonObject();
-      summary.addProperty("calibration_version", StudioCharacterCalibration.VERSION);
-      summary.addProperty("native_profile", profile.identity());
-      summary.addProperty("native_model_sha256", profile.nativeSha256());
-      summary.addProperty("scale", cal.scale);
-      summary.addProperty("native_body_height", cal.nativeBodyHeight);
-      summary.addProperty("mesh_height", cal.meshHeight);
-      final JsonArray rt = new JsonArray();
-      for(final double d : cal.rootTarget) {
-        rt.add(d);
+    // Kept before the replacement can happen; withdrawn again when the replacement is refused, so a refusal changes nothing.
+    final Path kept = keepPreviousCalibration(in.dir, rigDir);
+    boolean published = false;
+    try {
+      AssetPublication.publish(calRoot, revision, tmp -> {
+        StudioCharacterCalibration.generateRig(tmp.resolve(domainDir).resolve("rig"), read.model, cal, in.id, profile.id());
+        Files.createDirectories(tmp.resolve(domainDir).resolve("clips"));
+        StudioClipCarryOver.carry(calRoot.resolve(domainDir), tmp.resolve(domainDir), profile, gameFiles, in.id);
+        final JsonObject summary = new JsonObject();
+        summary.addProperty("calibration_version", StudioCharacterCalibration.VERSION);
+        summary.addProperty("native_profile", profile.identity());
+        summary.addProperty("native_model_sha256", profile.nativeSha256());
+        summary.addProperty("scale", cal.scale);
+        summary.addProperty("native_body_height", cal.nativeBodyHeight);
+        summary.addProperty("mesh_height", cal.meshHeight);
+        final JsonArray rt = new JsonArray();
+        for(final double d : cal.rootTarget) {
+          rt.add(d);
+        }
+        summary.add("root_target", rt);
+        summary.addProperty("stray_cleanup", cal.strayCleanupApplied);
+        summary.addProperty("edited_vertices", cal.weightEdits.size());
+        summary.addProperty("max_weight_sum_error", cal.maxWeightSumError);
+        final JsonArray notes = new JsonArray();
+        for(final StudioCharacterCalibration.Issue i : cal.issues) {
+          notes.add(i.code() + ": " + i.message());
+        }
+        summary.add("notes", notes);
+        final StudioCharacterCalibration.Tearing tear = StudioCharacterCalibration.measureTearing(read.model, mapping, profile, ref, cal, cal.joints, cal.weights);
+        summary.addProperty("torn_edges", tear.tornEdges());
+        summary.addProperty("torn_edges_worst_key", tear.worstKeyEdges());
+        summary.addProperty("torn_longest", tear.longest());
+        summary.addProperty("keys_measured", tear.keys());
+        cal.tornEdges = tear.tornEdges();
+        summary.addProperty("repair_mode", options.repair().name());
+        if(options.normalizeWeights()) {
+          summary.addProperty("normalize_weights", true);
+          summary.addProperty("normalized_vertices", cal.normalizedVertices);
+        }
+        summary.addProperty("repair_applied", cal.repairApplied);
+        summary.addProperty("repair_reason", cal.repairReason);
+        if(cal.tearBefore != null) {
+          summary.addProperty("worst_key_before_repair", cal.tearBefore.worstKeyEdges());
+          summary.addProperty("worst_key_after_repair", cal.tearAfter.worstKeyEdges());
+        }
+        summary.addProperty("repair_edited_vertices", cal.repairEdits.size());
+        summary.addProperty("repair_method", cal.repairMethod);
+        summary.addProperty("shared_position_groups", cal.seamSharedGroups);
+        summary.addProperty("shared_position_groups_diverging_skin", cal.seamDivergingGroups);
+        if(cal.seamBefore != null) {
+          summary.add("seams_before_repair", StudioCharacterCalibration.seamJson(cal.seamBefore));
+          summary.add("seams_after_repair", StudioCharacterCalibration.seamJson(cal.seamAfter));
+        }
+        write(tmp.resolve("calibration.json"), summary);
+        prepareCalibrationMetadata(tmp, in, profile, cal, options.normalizeWeights(), predecessor);
+        if(promotion != null) {
+          promotion.check();
+        }
+      }, StudioCharacterIntake::validateStagedCalibration, StudioCharacterIntake::finishCalibration);
+      published = true;
+    } finally {
+      // A failure after the live calibration was swapped keeps the copy.
+      if(!published && kept != null && revision.equals(AssetPublication.revision(calRoot))) {
+        withdrawKeptCalibration(in.dir, kept);
       }
-      summary.add("root_target", rt);
-      summary.addProperty("stray_cleanup", cal.strayCleanupApplied);
-      summary.addProperty("edited_vertices", cal.weightEdits.size());
-      summary.addProperty("max_weight_sum_error", cal.maxWeightSumError);
-      final JsonArray notes = new JsonArray();
-      for(final StudioCharacterCalibration.Issue i : cal.issues) {
-        notes.add(i.code() + ": " + i.message());
-      }
-      summary.add("notes", notes);
-      final StudioCharacterCalibration.Tearing tear = StudioCharacterCalibration.measureTearing(read.model, mapping, profile, ref, cal, cal.joints, cal.weights);
-      summary.addProperty("torn_edges", tear.tornEdges());
-      summary.addProperty("torn_edges_worst_key", tear.worstKeyEdges());
-      summary.addProperty("torn_longest", tear.longest());
-      summary.addProperty("keys_measured", tear.keys());
-      cal.tornEdges = tear.tornEdges();
-      summary.addProperty("repair_mode", options.repair().name());
-      if(options.normalizeWeights()) {
-        summary.addProperty("normalize_weights", true);
-        summary.addProperty("normalized_vertices", cal.normalizedVertices);
-      }
-      summary.addProperty("repair_applied", cal.repairApplied);
-      summary.addProperty("repair_reason", cal.repairReason);
-      if(cal.tearBefore != null) {
-        summary.addProperty("worst_key_before_repair", cal.tearBefore.worstKeyEdges());
-        summary.addProperty("worst_key_after_repair", cal.tearAfter.worstKeyEdges());
-      }
-      summary.addProperty("repair_edited_vertices", cal.repairEdits.size());
-      summary.addProperty("repair_method", cal.repairMethod);
-      summary.addProperty("shared_position_groups", cal.seamSharedGroups);
-      summary.addProperty("shared_position_groups_diverging_skin", cal.seamDivergingGroups);
-      if(cal.seamBefore != null) {
-        summary.add("seams_before_repair", StudioCharacterCalibration.seamJson(cal.seamBefore));
-        summary.add("seams_after_repair", StudioCharacterCalibration.seamJson(cal.seamAfter));
-      }
-      write(tmp.resolve("calibration.json"), summary);
-      prepareCalibrationMetadata(tmp, in, profile, cal, options.normalizeWeights(), predecessor);
-      if(promotion != null) {
-        promotion.check();
-      }
-    }, StudioCharacterIntake::validateStagedCalibration, StudioCharacterIntake::finishCalibration);
+    }
     return new Calibrated(open(in.dir), cal, read.model, mapping);
   }
 
@@ -623,6 +634,58 @@ public final class StudioCharacterIntake {
       AssetPublication.recover(target, StudioCharacterIntake::validateCalibration, StudioCharacterIntake::finishCalibration);
       return action.run(target);
     });
+  }
+
+  /** Where replaced calibrations are kept: {@code calibration-history/<content key>/<battle|field>/rig}. */
+  static final String HISTORY_DIR = "calibration-history";
+
+  /**
+   * Copies the calibration that is about to be replaced, so that projects and corrections authored on it can still be opened. Nothing is ever migrated or deleted. A calibration that is already kept is not
+   * copied again.
+   */
+  private static Path keepPreviousCalibration(final Path intake, final Path rigDir) throws IOException {
+    if(!Files.isRegularFile(rigDir.resolve("bind.json"))) {
+      return null;
+    }
+    final List<Path> files;
+    try(var list = Files.list(rigDir)) {
+      files = list.filter(Files::isRegularFile).sorted().toList();
+    }
+    final StringBuilder identity = new StringBuilder();
+    for(final Path file : files) {
+      AssetPublication.requirePlain(file);
+      identity.append(file.getFileName()).append(':').append(StudioCharacterGlb.sha256(Files.readAllBytes(file))).append(';');
+    }
+    final String key = StudioCharacterGlb.sha256(identity.toString().getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+    final Path target = intake.resolve(HISTORY_DIR).resolve(key).resolve(rigDir.getParent().getFileName().toString()).resolve("rig");
+    if(Files.isDirectory(target)) {
+      return null;
+    }
+    Files.createDirectories(target.getParent());
+    final Path staging = Files.createTempDirectory(target.getParent(), "rig-copy-");
+    for(final Path file : files) {
+      Files.copy(file, staging.resolve(file.getFileName().toString()));
+    }
+    Files.move(staging, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    return target;
+  }
+
+  /** Removes exactly the copy this attempt made, and the history folders only when that leaves them empty. */
+  private static void withdrawKeptCalibration(final Path intake, final Path kept) throws IOException {
+    try(var list = Files.list(kept)) {
+      for(final Path file : list.toList()) {
+        Files.delete(file);
+      }
+    }
+    Files.delete(kept);
+    for(Path folder = kept.getParent(); !folder.equals(intake); folder = folder.getParent()) {
+      try(var list = Files.list(folder)) {
+        if(list.findAny().isPresent()) {
+          return;
+        }
+      }
+      Files.delete(folder);
+    }
   }
 
   static String calibrationRevision(final Path intake) throws IOException {

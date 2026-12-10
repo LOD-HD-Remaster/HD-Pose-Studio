@@ -121,7 +121,7 @@ final class CoverageReport {
   }
 
   static String markdown(final List<Row> rows, final ExplorerIndex index) {
-    final StringBuilder out = new StringBuilder("# HD Pose Studio coverage\n\n").append(LIMITS).append("\n\n")
+    final StringBuilder out = new StringBuilder("# LOD Character Studio coverage\n\n").append(LIMITS).append("\n\n")
       .append(CoverageModel.count(rows)).append("\n\n## Character and domain\n\n");
     for(final Group group : groups(rows)) {
       out.append("- **").append(escape(group.character())).append(" / ").append(group.domain()).append("** · ")

@@ -58,7 +58,9 @@ final class StudioDocumentAssets {
       final Set<Path> imported = new LinkedHashSet<>();
       for(final Path root : this.outputRoots("imported-characters", "posestudio.importCharacterRoot", "posestudio.explorer.importedRoots")) {
         for(final Path intake : folders(root)) {
-          imported.add(intake.resolve("calibrated"));
+          // The rig lives in calibrated/<battle|field>/rig; very old intakes kept it directly in calibrated/.
+          final Path rigDir = StudioCharacterIntake.calibratedRigDir(intake);
+          imported.add(Files.isRegularFile(rigDir.resolve("bind.json")) ? rigDir : intake.resolve("calibrated"));
         }
       }
       candidates.addAll(imported);
@@ -75,6 +77,23 @@ final class StudioDocumentAssets {
           }
         } catch(final IOException | RuntimeException ignored) {
           // An unreadable or incomplete derivative cannot satisfy the identity.
+        }
+      }
+      // A document made before a recalibration opens against the kept copy of its own calibration (never migrated to the new one).
+      if(matches.isEmpty() && !(calibration.isEmpty() && rigFingerprint.isEmpty())) {
+        for(final Path root : this.outputRoots("imported-characters", "posestudio.importCharacterRoot", "posestudio.explorer.importedRoots")) {
+          for(final Path intake : folders(root)) {
+            for(final Path kept : folders(intake.resolve(StudioCharacterIntake.HISTORY_DIR))) {
+              try {
+                final StudioRig asset = new StudioRig(kept.resolve(domain).resolve("rig"), character);
+                if(matches.isEmpty() && matchesRig(asset, character, source, domain, nativeModel, calibration, rigFingerprint, bindVersion)) {
+                  matches.add(asset);
+                }
+              } catch(final IOException | RuntimeException ignored) {
+                // Not a rig for this document.
+              }
+            }
+          }
         }
       }
       if(matches.size() > 1 && calibration.isEmpty() && rigFingerprint.isEmpty() && !savedRigName.isEmpty()) {

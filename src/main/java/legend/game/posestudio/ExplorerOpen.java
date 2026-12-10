@@ -45,7 +45,7 @@ public final class ExplorerOpen {
         return clip(e);
       case BATTLE_MODEL:
         if(!e.has(Label.SUPPORTED)) {
-          return no(why(e, "Pose Studio cannot open this model."));
+          return no(why(e, "LOD Character Studio cannot open this model."));
         }
         return rig(e, "Open the HD battle model of " + e.title() + " (no animation chosen).");
       case BATTLE_ANIM: {
@@ -61,7 +61,7 @@ public final class ExplorerOpen {
       case FIELD_MODEL:
       case FIELD_ACTOR:
         if(e.attr("rigDir").isEmpty()) {
-          return no("This model has no HD rig in the workspace, so Pose Studio has nothing to show for it. It is listed so you can see where the original model is used. Fingerprint " + e.attr("fingerprint8") + ".");
+          return no("This model has no HD rig in the workspace, so LOD Character Studio has nothing to show for it. It is listed so you can see where the original model is used. Fingerprint " + e.attr("fingerprint8") + ".");
         }
         return rig(e, "Open the HD field rig " + e.attr("rigSpec") + " in a static pose. Use File → Load Animation for a separate compatible clip.");
       case IMPORTED: {
@@ -79,7 +79,7 @@ public final class ExplorerOpen {
         if(imp != null && imp.has(Label.SUPPORTED)) {
           return resolve(imp, idx);
         }
-        return no("A package is a development artifact for the game, not something Pose Studio opens, and the imported character it was built from (" + e.attr("imported_character_id") + ") is not among the known intakes.");
+        return no("A package is a development artifact for the game, not something LOD Character Studio opens, and the imported character it was built from (" + e.attr("imported_character_id") + ") is not among the known intakes.");
       }
       case CHARACTER:
         return no("A character groups several models. Choose one of its variants, a battle model or an animation.");

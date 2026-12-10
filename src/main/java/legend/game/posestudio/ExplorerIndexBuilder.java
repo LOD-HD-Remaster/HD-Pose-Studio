@@ -923,7 +923,7 @@ public final class ExplorerIndexBuilder {
         }
       } else {
         ml.add(Label.DISCOVERY);
-        ma.put("unsupported_reason", normal ? "No HD battle rig for this character is installed in AI_Models." : form.replace('_', ' ') + " forms have no Pose Studio support: the Studio edits the normal-form battle models only.");
+        ma.put("unsupported_reason", normal ? "No HD battle rig for this character is installed in AI_Models." : form.replace('_', ' ') + " forms have no LOD Character Studio support: the Studio edits the normal-form battle models only.");
       }
       final String firstPath = me.getValue().isEmpty() ? "" : me.getValue().get(0).modelPath();
       ma.put("native_model_folder", firstPath);
@@ -963,7 +963,7 @@ public final class ExplorerIndexBuilder {
         final String reason;
         if(!normal) {
           al.add(Label.DISCOVERY);
-          reason = "Dragoon forms are not supported by Pose Studio.";
+          reason = "Dragoon forms are not supported by LOD Character Studio.";
         } else if(bc == null) {
           al.add(Label.DISCOVERY);
           reason = "There is no HD battle rig installed for this character.";
@@ -1060,7 +1060,7 @@ public final class ExplorerIndexBuilder {
         a.put("model_id", r.get(1).trim());
         a.put("raw_row", String.join(",", r));
         a.put("name_source", "community database (TLoD Assets Manager), unverified");
-        a.put("unavailable_reason", "Enemy and non-humanoid models have no Pose Studio support (not part of Phase 13).");
+        a.put("unavailable_reason", "Enemy and non-humanoid models have no LOD Character Studio support (not part of Phase 13).");
         put(new Entry("enemy:" + f[1] + ":" + String.format("%03d", i++), Kind.ENEMY, "root:other", r.get(0).trim(), f[2] + " · model file " + r.get(1).trim(), 0, -1, "", "battle",
           labels(Label.METADATA, Label.DISCOVERY), a, List.of("community-battle")));
       }
@@ -1083,7 +1083,7 @@ public final class ExplorerIndexBuilder {
         a.put("stage_id_basis", "the engine loads DRGN0 file 2497 + stage; the file id is " + m.group(1));
         sub += " " + stage;
       }
-      a.put("unavailable_reason", "Battle stages are backgrounds; Pose Studio edits character animations only.");
+      a.put("unavailable_reason", "Battle stages are backgrounds; LOD Character Studio edits character animations only.");
       put(new Entry("stage:" + String.format("%03d", j++), Kind.STAGE, "root:battle", r.get(0).trim(), sub, 0, -1, "", "battle", labels(Label.METADATA, Label.DISCOVERY), a, List.of("community-battle")));
     }
     for(final Path w : rigs.weapons) {

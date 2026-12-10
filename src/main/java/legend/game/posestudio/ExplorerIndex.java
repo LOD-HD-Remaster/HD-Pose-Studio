@@ -45,7 +45,7 @@ public final class ExplorerIndex {
 
   /** Discovery and editor-compatibility labels. They are not Phase 13.1 integration coverage classes. */
   public enum Label {
-    METADATA("Metadata available"), SOURCE("Source asset available"), SUPPORTED("Supported by Pose Studio"), DISCOVERY("Discovery only"), MISSING("Missing or unavailable");
+    METADATA("Metadata available"), SOURCE("Source asset available"), SUPPORTED("Supported by LOD Character Studio"), DISCOVERY("Discovery only"), MISSING("Missing or unavailable");
 
     public final String text;
 

@@ -112,7 +112,7 @@ public final class StudioPose {
   public static StudioPose parse(final StudioRig rig, final String text) {
     final JsonObject o = JsonParser.parseString(text).getAsJsonObject();
     if(o.get("version").getAsInt() != VERSION || !"hd-pose-studio".equals(o.get("format").getAsString())) {
-      throw new IllegalArgumentException("Not an HD Pose Studio file");
+      throw new IllegalArgumentException("Not a LOD Character Studio file");
     }
     if(!rig.sourceSha.equals(o.get("source_sha256").getAsString())) {
       throw new IllegalArgumentException("The pose was made for a different model (source hash differs)");

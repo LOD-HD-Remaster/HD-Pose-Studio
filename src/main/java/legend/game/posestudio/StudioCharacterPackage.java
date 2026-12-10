@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import legend.game.combat.hd.BattleCalibrationFingerprint;
+import legend.game.combat.hd.BattleCharacters;
 import legend.game.combat.hd.FieldFamilyCatalog;
 import legend.game.combat.hd.ImportedBattlePackageIntegrity;
 import legend.game.combat.hd.UserBattleReplacement;
@@ -31,7 +32,7 @@ import java.util.TreeMap;
  * character, fingerprints, file hashes, validation, engine compatibility), {@code payload/} (the engine's own battle payload format: manifest, bind, mesh, weights, texture as PNG, weight-derivative
  * record) and optionally {@code corrections/}. It contains no original game file, only fingerprints of the original character's data.
  *
- * <p>Normal Dart packages can be selected through Studio for compatible Play HD launches. Other characters retain the development opt-in.
+ * <p>Normal battle packages of all nine playable characters, and Dart field packages, can be selected through Studio for compatible Play HD launches.
  * Building never recalibrates, repairs or edits anything: a stale or incompatible calibration, a definite technical defect, an unsupported character or an
  * incompatible correction is <b>rejected</b> with the reason. Heuristic diagnostic warnings are reported and never block. Two builds of unchanged inputs give byte-identical files; different
  * iterations or calibrations have different package ids; an existing different package is never overwritten.
@@ -42,10 +43,11 @@ public final class StudioCharacterPackage {
   public static final String PACKAGE_VERSION = "12C-1";
   /** The engine baseline the payload format belongs to (HdBattleFiles.BASELINE). */
   public static final String ENGINE_BASELINE = ImportedBattlePackageIntegrity.BASELINE;
-  /** Replaceable characters with the generic rig body in the engine. Bow bodies use a separate renderer. */
-  public static final Map<String, Integer> SUPPORTED = Map.of(
-    "dart", 0, "dart-native", 0, "lavitz", 1, "rose", 3, "haschel", 4, "albert", 5, "meru", 6, "kongol", 7
-  );
+  /** Everything a package can replace: the normal battle form of every playable character, and Dart's field family. */
+  public static final Map<String, Integer> SUPPORTED = java.util.stream.Stream.concat(
+    BattleCharacters.ALL.stream().map(c -> Map.entry(c.id(), c.charId())),
+    java.util.stream.Stream.of(Map.entry("dart-native", 0))
+  ).collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
   private StudioCharacterPackage() { }
@@ -113,7 +115,7 @@ public final class StudioCharacterPackage {
     } else {
       good.add(fieldProfile
         ? "The replaced character " + np.displayName() + " is calibrated on Dart's standing field model (SECT/DRGN21.BIN/725/0), which serves his other field models."
-        : "The replaced character " + np.displayName() + " has the generic rig body in the game.");
+        : "The replaced character " + np.displayName() + " has a battle body in the game.");
     }
     final Path rigDir = StudioCharacterIntake.calibratedRigDir(in.dir);
     // definite technical defects stop the build: a static check of the rest pose plus every saved report for this very calibration
@@ -231,6 +233,7 @@ public final class StudioCharacterPackage {
   }
 
   /** Import a saved battle runtime export and check it against the current calibration and retail animation. */
+  /** The battle form is the one the intake was calibrated for; the name predates the other eight characters. */
   static Correction savedDartCorrection(final Path intakeDir, final Path gameFiles, final Path file) throws IOException {
     return matchSavedCorrection(intakeDir, gameFiles, file, false).correction();
   }
@@ -244,7 +247,6 @@ public final class StudioCharacterPackage {
   record Matched(Correction correction, StudioNativeClips.ClipSpec animation) { }
 
   static Matched matchSavedCorrection(final Path intakeDir, final Path gameFiles, final Path file, final boolean field) throws IOException {
-    final String expectedProfileId = field ? "dart-native" : "dart";
     final Path input = file.toAbsolutePath().normalize();
     final String filename = input.getFileName().toString();
     final String suffix = ".animcorr.json";
@@ -254,8 +256,8 @@ public final class StudioCharacterPackage {
     final JsonObject doc = readCorrection(input);
     final var intake = StudioCharacterIntake.open(intakeDir);
     final var profile = StudioNativeProfiles.byId(intake.profileId);
-    if(profile == null || !expectedProfileId.equals(profile.id()) || gameFiles == null) {
-      throw new IOException("Saved Dart corrections require the matching retail " + ("dart-native".equals(expectedProfileId) ? "field" : "battle") + " data.");
+    if(profile == null || (field ? !"dart-native".equals(profile.id()) : BattleCharacters.byId(profile.id()) == null) || gameFiles == null) {
+      throw new IOException("Saved corrections require the matching retail " + (field ? "field" : "battle") + " data.");
     }
     final Path rigDir = StudioCharacterIntake.calibratedRigDir(intake.dir);
     final StudioRig rig = new StudioRig(rigDir, intake.id);
@@ -288,7 +290,7 @@ public final class StudioCharacterPackage {
         return new Matched(new Correction(filename.substring(0, filename.length() - suffix.length()), doc), spec);
       }
     }
-    throw new IOException("The saved correction does not match an available native Dart " + ("dart-native".equals(expectedProfileId) ? "field" : "battle") + " animation.");
+    throw new IOException("The saved correction does not match an available native " + profile.displayName() + (field ? " field" : " battle") + " animation.");
   }
 
   private static final int MAX_CORRECTION_BYTES = 16 << 20;   // as for the intake metadata documents
@@ -475,7 +477,7 @@ public final class StudioCharacterPackage {
     engineManifest.addProperty("studio_only_imported", true);
     engineManifest.addProperty("intake_id", in.id);
     engineManifest.addProperty("calibration_version", prof.calibrationVersion);
-    engineManifest.addProperty("status", "Development package of an imported character made by HD Pose Studio. Not an approved production character and not a distributable mod.");
+    engineManifest.addProperty("status", "Development package of an imported character made by LOD Character Studio. Not an approved production character and not a distributable mod.");
     final byte[] manifestBytes = GSON.toJson(engineManifest).getBytes(StandardCharsets.UTF_8);
     payload.put("manifest.json", manifestBytes);
 
@@ -484,7 +486,7 @@ public final class StudioCharacterPackage {
     final JsonArray corrList = new JsonArray();
     final String packagedCalibration = corr.isEmpty() ? "" : BattleCalibrationFingerprint.of(payload.get("bind.json"),
       sha(payload.get("mesh.trls")), payload.get("native-weights.bin"));
-    final boolean dart = "dart".equals(np.id());
+    final BattleCharacters.Entry battle = BattleCharacters.byId(np.id());
     final boolean dartField = "dart-native".equals(np.id());
     final List<FieldFamilyCatalog.Form> extraForms = verifiedForms(np, gameFiles);
     final Set<String> declaredForms = new LinkedHashSet<>();
@@ -500,7 +502,7 @@ public final class StudioCharacterPackage {
       }
       doc.addProperty("character", np.id());
       doc.addProperty("rig_dir", "package:payload");
-      if(dart || dartField) {
+      if(battle != null || dartField) {
         doc.remove("native_anim_file");
       }
       if(dartField) {
@@ -600,11 +602,11 @@ public final class StudioCharacterPackage {
     final JsonObject weapon = new JsonObject();
     weapon.addProperty("imported_weapon", false);
     weapon.addProperty("note", dartField ? "No weapon is packaged. In the sword and ax field models the game supplies the weapon."
-      : "The replaced character's native weapon stays; imported weapons are not carried by the game's battle path.");
+      : "No weapon is packaged. The game supplies the replaced character's weapon (its HD weapon where the release has one).");
     pkg.add("weapon", weapon);
     final JsonObject engine = new JsonObject();
     engine.addProperty("baseline_commit", ENGINE_BASELINE);
-    engine.addProperty("loader", dart ? "Dart Battle Replacement in compatible Play HD"
+    engine.addProperty("loader", battle != null ? battle.displayName() + " Battle Replacement in compatible Play HD"
       : dartField ? "Dart Field Replacement in compatible Play HD"
       : "HdBattleMod via -Dimported.battle.package=<this folder> (development opt-in)");
     engine.addProperty("distributable_mod", false);
@@ -620,10 +622,10 @@ public final class StudioCharacterPackage {
     validation.add("checks", arr(check.passed()));
     validation.add("warnings", arr(check.warnings()));
     pkg.add("validation", validation);
-    pkg.addProperty("note", (dart || dartField) ? "Choose Activate Replacement or Disable Replacement in Studio for the next Play HD launch."
+    pkg.addProperty("note", (battle != null || dartField) ? "Choose Activate Replacement or Disable Replacement in Studio for the next Play HD launch."
       : "No original game file is included. Remove the development opt-in to restore the production character.");
     final byte[] pkgBytes = GSON.toJson(pkg).getBytes(StandardCharsets.UTF_8);
-    final String readme = readme(packageId, np.displayName(), dart, dartField);
+    final String readme = readme(packageId, np.displayName(), battle, dartField);
 
     return AssetPublication.locked(outputRoot.resolve(packageId), target -> {
       AssetPublication.recover(target, StudioCharacterPackage::verifyStagedPackage, path -> { });
@@ -680,21 +682,22 @@ public final class StudioCharacterPackage {
     }
   }
 
-  private static String readme(final String id, final String replaced, final boolean dart, final boolean dartField) {
+  private static String readme(final String id, final String replaced, final BattleCharacters.Entry battle, final boolean dartField) {
     if(dartField) {
       return "Dart field replacement " + id + "\n\n"
-        + "In HD Pose Studio, use Package > Activate Replacement. Then start the compatible Play HD launcher.\n"
+        + "In LOD Character Studio, use Package > Activate Replacement. Then start the compatible Play HD launcher.\n"
         + "To restore production Dart V2, use Disable Replacement and restart Play HD. Play Native always uses original Dart.\n"
         + "This local package contains the imported field body (calibrated on SECT/DRGN21.BIN/725/0) and any included correction exports.\n"
         + "package.json lists the native Dart field models it replaces. Other Dart models (for example Dragoon, child and world map) are unchanged.\n";
     }
-    if(dart) {
-      return "Dart battle replacement " + id + "\n\n"
-        + "In HD Pose Studio, use Package > Activate Replacement. Then start the compatible Play HD launcher.\n"
-        + "To restore Dart V2, use Disable Replacement and restart Play HD. Play Native always uses the original Dart.\n"
-        + "This local package contains the imported battle body and any included correction exports. The retail game supplies animation and the native sword.\n";
+    if(battle != null) {
+      return battle.displayName() + " battle replacement " + id + "\n\n"
+        + "In LOD Character Studio, use Package > Activate Replacement. Then start the compatible Play HD launcher.\n"
+        + "To restore the built-in HD " + battle.displayName() + ", use Disable Replacement and restart Play HD. Play Native always uses the original " + battle.displayName() + ".\n"
+        + "This local package contains the imported battle body and any included correction exports. The game supplies the animation"
+        + (battle.weapon() == BattleCharacters.Weapon.FISTS ? "; " + battle.displayName() + " fights bare-handed.\n" : " and the " + battle.weaponName() + ".\n");
     }
-    return "Development package " + id + " (HD Pose Studio, Phase 12C)\n\n"
+    return "Development package " + id + " (LOD Character Studio, Phase 12C)\n\n"
       + "This replaces " + replaced + " in BATTLE ONLY in a development Severed Chains build. It is not a distributable mod and nothing is installed.\n"
       + "It contains no original game file.\n\n"
       + "TEST: start the development game with  -Dimported.battle.package=\"<this folder>\"\n"

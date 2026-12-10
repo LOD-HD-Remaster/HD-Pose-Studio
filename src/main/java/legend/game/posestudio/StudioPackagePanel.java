@@ -12,6 +12,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
+import legend.game.combat.hd.BattleCharacters;
 import legend.game.combat.hd.UserBattleReplacement;
 import legend.game.combat.hd.UserFieldReplacement;
 
@@ -24,7 +25,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Builds and verifies packages for calibrated imported characters. Normal Dart battle packages can also be selected for Play HD.
+ * Builds and verifies packages for calibrated imported characters. Battle packages of every playable character, and Dart field packages, can be selected for Play HD.
  */
 final class StudioPackagePanel {
   private final PoseStudioView view;
@@ -32,9 +33,11 @@ final class StudioPackagePanel {
   private final Path intakeDir;
   private final Path files;
   private final Path outputRoot;
-  private final boolean dartBattleReplacement;
+  private final boolean battleReplacement;
+  /** The character a battle package replaces, or null. */
+  private final BattleCharacters.Entry battleCharacter;
   private final boolean dartFieldReplacement;
-  private final boolean dartReplacement;
+  private final boolean replaceable;
   private Path gameState;
   private Path lastPackage;
   /** The picked exports, always in {@link StudioCorrectionList#ordered} order. */
@@ -82,10 +85,11 @@ final class StudioPackagePanel {
     this.rig = rig;
     this.intakeDir = StudioDiagnosticsStore.intakeDirOf(rig);
     this.files = StudioNativeReference.locateGameFiles();
-    this.dartBattleReplacement = rig.imported && rig.isBattleRig && "dart".equals(rig.importedNativeCharacter);
+    this.battleCharacter = rig.imported && rig.isBattleRig ? BattleCharacters.byId(rig.importedNativeCharacter) : null;
+    this.battleReplacement = this.battleCharacter != null;
     this.dartFieldReplacement = rig.imported && !rig.isBattleRig && "dart-native".equals(rig.importedNativeCharacter);
-    this.dartReplacement = this.dartBattleReplacement || this.dartFieldReplacement;
-    this.gameState = this.dartReplacement ? configuredState() : null;
+    this.replaceable = this.battleReplacement || this.dartFieldReplacement;
+    this.gameState = this.replaceable ? configuredState() : null;
     final String override = System.getProperty("posestudio.packageRoot");
     this.outputRoot = override != null && !override.isBlank() ? Path.of(override)
       : StudioCharacterPackage.defaultRoot(BattleAssetCatalog.findWorkspaceRoot(view.saveDirForImport()));
@@ -93,11 +97,11 @@ final class StudioPackagePanel {
 
   VBox build() {
     this.characterName = StudioDisplayNames.characterName(this.profileName());
-    final Label title = new Label(this.dartReplacement
+    final Label title = new Label(this.replaceable
       ? this.characterName.toUpperCase(java.util.Locale.ROOT) + (this.dartFieldReplacement ? " FIELD REPLACEMENT" : " BATTLE REPLACEMENT")
       : "CHARACTER PACKAGE (development)");
     title.setStyle("-fx-font-weight: bold; -fx-text-fill: #7a4b00;");
-    final Label note = new Label(this.dartReplacement
+    final Label note = new Label(this.replaceable
       ? "Build a package, then activate it. The game uses it from the next Play HD launch."
       : "Builds a development package to replace " + this.profileName() + " in battle.");
     note.setWrapText(true);
@@ -119,7 +123,10 @@ final class StudioPackagePanel {
     this.weaponNote.setText(this.dartFieldReplacement
       ? "Scope: replaces " + legend.game.combat.hd.FieldFamilyCatalog.dart().forms().size() + " supported field models of " + this.characterName
         + " (standing, sword and scene-specific). Any other field model keeps the game’s own. No weapon is packaged; the game supplies it."
-      : "Weapon: the original character's own weapon stays in the game. An imported weapon cannot be carried by the game's battle path, so none is packaged.");
+      : this.battleCharacter == null ? "Weapon: none is packaged."
+      : this.battleCharacter.weapon() == BattleCharacters.Weapon.FISTS ? "Weapon: " + this.characterName + " fights bare-handed."
+      : "Weapon: " + this.characterName + "’s own weapon stays. The game draws the " + this.battleCharacter.weaponName() + " (the HD one where the release has it)"
+        + " fitted to this model’s hand. None is packaged.");
     this.contents.setEditable(false);
     this.contents.setPrefRowCount(6);
     this.contents.setStyle("-fx-font-family: monospace; -fx-font-size: 10px;");
@@ -128,7 +135,7 @@ final class StudioPackagePanel {
     this.technical.setStyle("-fx-font-family: monospace; -fx-font-size: 10px;");
     this.refresh.setOnAction(e -> {
       this.refreshReadiness();
-      if(this.dartReplacement) {
+      if(this.replaceable) {
         this.refreshSelection();
       }
     });
@@ -136,17 +143,19 @@ final class StudioPackagePanel {
     this.validate.setOnAction(e -> this.validateBuilt());
     this.includeCorrections.setOnAction(e -> {
       this.refreshReadiness();
-      if(this.dartReplacement) {
+      if(this.replaceable) {
         this.rescan();
       }
     });
 
     final VBox intermediate = new VBox(6, this.weaponNote, new Label("Package contents"), this.contents, this.validate);
     final VBox lifecycle = new VBox();
-    if(this.dartReplacement) {
+    if(this.replaceable) {
       this.build.setText("Build Replacement Package");
       this.includeCorrections.setText("Include Saved Corrections");
-      this.includeCorrections.setTooltip(new Tooltip("Use compatible saved .animcorr.json exports. Current editor changes are excluded."));
+      this.includeCorrections.setTooltip(new Tooltip(this.keepsEarlierPackaging()
+        ? "Use compatible saved .animcorr.json exports. With none selected, the open animation's current changes are included."
+        : "Use compatible saved .animcorr.json exports. Current editor changes are excluded."));
       this.selectCompatible.setOnAction(e -> this.setSavedExports(this.scan.rows().stream().filter(StudioCorrectionList.Row::compatible).map(StudioCorrectionList.Row::file).toList()));
       this.clearSelection.setOnAction(e -> this.setSavedExports(List.of()));
       this.refreshList.setOnAction(e -> {
@@ -192,7 +201,7 @@ final class StudioPackagePanel {
       final VBox picker = new VBox(4, new javafx.scene.layout.FlowPane(4, 4, this.selectCompatible, this.clearSelection, this.refreshList), rows, this.listNote, this.chooseExports);
       picker.visibleProperty().bind(this.includeCorrections.selectedProperty());
       picker.managedProperty().bind(picker.visibleProperty());
-      this.fallback.setText("Without an active replacement the game draws its own " + this.characterName + " model. Play Native always draws the original.");
+      this.fallback.setText("Without an active replacement the game draws its built-in " + this.characterName + " (HD in Play HD). Play Native always draws the original.");
       lifecycle.setSpacing(6);
       lifecycle.getChildren().addAll(
         heading("Game environment"), this.environment, this.chooseState,
@@ -211,11 +220,11 @@ final class StudioPackagePanel {
     this.view.tagForImport(advanced, ExperienceMode.ADVANCED, "package.technical");
     this.view.addModeRule(this::refreshTechnical);
     final VBox box = new VBox(8, title, note);
-    if(!this.dartReplacement) {
+    if(!this.replaceable) {
       box.getChildren().addAll(this.readiness, this.blockers, this.warnings, this.status);
     }
     box.getChildren().addAll(lifecycle, this.refresh, this.location, intermediate, advanced);
-    if(this.dartReplacement) {
+    if(this.replaceable) {
       this.refreshOnWindowFocus(box);
     }
     box.setPadding(new Insets(8));
@@ -283,7 +292,7 @@ final class StudioPackagePanel {
 
   /** The tab was opened: show the environment as it is now. */
   void shown() {
-    if(this.dartReplacement) {
+    if(this.replaceable) {
       this.refreshSelection();
       this.rescan();
     }
@@ -393,13 +402,23 @@ final class StudioPackagePanel {
     }
   }
 
+  /** The eight besides Dart could always build, with the open animation's changes, before they could be activated from here. Both stay. */
+  private boolean keepsEarlierPackaging() {
+    return this.battleReplacement && this.battleCharacter.charId() != 0;
+  }
+
+  /** No game environment: those eight still build into the output folder, for the developer launch option. */
+  private boolean buildsWithoutEnvironment() {
+    return this.keepsEarlierPackaging() && this.gameState == null;
+  }
+
   /**
    * The corrections of the loaded animation as package corrections (empty when there are none or the choice is off).
    * A build passes {@code fromDisk} so every file is read and checked again; the on-screen checks may reuse the list's result.
    */
   private List<StudioCharacterPackage.Correction> corrections(final boolean fromDisk) throws IOException {
     final List<StudioCharacterPackage.Correction> out = new ArrayList<>();
-    if(this.dartReplacement) {
+    if(this.replaceable && !(this.keepsEarlierPackaging() && this.savedExports.isEmpty())) {
       if(this.includeCorrections.isSelected()) {
         for(final Path file : this.savedExports) {
           final var known = fromDisk ? null : this.scan.rows().stream().filter(r -> r.compatible() && r.file().equals(file)).findFirst().orElse(null);
@@ -451,10 +470,10 @@ final class StudioPackagePanel {
     this.warnings.setText(check.warnings().isEmpty() ? "" : "Worth knowing (these do not stop the build):\n- " + String.join("\n- ", check.warnings().stream().map(StudioPackagePanel::onScreen).toList()));
     this.warnings.setManaged(!check.warnings().isEmpty());
     this.warnings.setVisible(!check.warnings().isEmpty());
-    this.build.setDisable(!check.ok() || this.dartReplacement && this.gameState == null);
-    this.location.setText(this.dartReplacement
+    this.build.setDisable(!check.ok() || this.replaceable && this.gameState == null && !this.buildsWithoutEnvironment());
+    this.location.setText(this.replaceable && !this.buildsWithoutEnvironment()
       ? this.gameState == null ? "Choose the game environment before building." : "Package store: " + this.gameState.resolve(UserBattleReplacement.DIRECTORY)
-      : "Output folder: " + this.outputRoot);
+      : "Output folder: " + this.outputRoot + (this.replaceable ? System.lineSeparator() + "Choose the game environment to activate packages from here." : ""));
     this.refreshContents(selected);
     this.refreshTechnical();
   }
@@ -487,7 +506,7 @@ final class StudioPackagePanel {
       this.howTo.setText("Restart Play HD after activating or disabling. The game log names each field replacement draw and its native model.");
       return;
     }
-    if(this.dartReplacement) {
+    if(this.replaceable && !this.buildsWithoutEnvironment()) {
       this.howTo.setText("Restart Play HD after activating or disabling. The game log confirms the first replacement draw. Correction files placed directly in the environment’s corrections folder are applied by the game even when they are not in a package.");
       return;
     }
@@ -500,12 +519,12 @@ final class StudioPackagePanel {
     return ExperienceMode.prefsPath().toAbsolutePath().resolveSibling("game-replacement-state.txt");
   }
 
-  private static Path configuredState() {
+  static Path configuredState() {
     try {
       final Path preference = statePreference();
       final Path corrections = PoseStudioView.configuredCorrectionsDir();
       final Path state = Files.isRegularFile(preference) ? Path.of(Files.readString(preference).strip())
-        : corrections != null && "corrections".equals(corrections.getFileName().toString()) ? corrections.getParent() : null;
+        : corrections != null && "corrections".equals(corrections.getFileName().toString()) ? corrections.getParent() : StudioCompanion.detectState();
       if(state != null) {
         UserBattleReplacement.root(state);
       }
@@ -513,6 +532,14 @@ final class StudioPackagePanel {
     } catch(final IOException | RuntimeException e) {
       return null;
     }
+  }
+
+  /** Keeps the user's choice of game environment after the game's own marker check accepts it. */
+  static void rememberState(final Path state) throws IOException {
+    final Path root = UserBattleReplacement.root(state);
+    AuthoringFile.requireUserDestination(root.resolve(UserBattleReplacement.SELECTION));
+    final Path preference = statePreference();
+    AuthoringFile.save(preference, AuthoringFile.read(preference).revision(), state.toString().getBytes(StandardCharsets.UTF_8), bytes -> { });
   }
 
   private void chooseGameState() {
@@ -525,15 +552,13 @@ final class StudioPackagePanel {
     if(chosen != null) {
       try {
         final Path state = chosen.toPath().toAbsolutePath().normalize();
-        final Path root = UserBattleReplacement.root(state);
-        AuthoringFile.requireUserDestination(root.resolve(this.dartFieldReplacement ? UserFieldReplacement.SELECTION : UserBattleReplacement.SELECTION));
-        final Path preference = statePreference();
-        AuthoringFile.save(preference, AuthoringFile.read(preference).revision(), state.toString().getBytes(StandardCharsets.UTF_8), bytes -> { });
+        rememberState(state);
         this.gameState = state;
         this.stored.setValue(null);
         this.status.setText("");
         this.refreshSelection();
         this.refreshReadiness();
+        this.refreshHowTo();
       } catch(final IOException | RuntimeException e) {
         this.status.setText("Could not use this game environment. " + e.getMessage());
       }
@@ -569,7 +594,7 @@ final class StudioPackagePanel {
     this.exports.setText(this.savedExports.isEmpty() ? "" : "Selected (" + this.savedExports.size() + "):\n"
       + String.join("\n", this.savedExports.stream().map(p -> p.getFileName().toString()).toList()));
     this.refreshReadiness();
-    if(this.dartReplacement) {
+    if(this.replaceable) {
       this.showRows();
       this.refreshCorrectionNotice();
     }
@@ -585,21 +610,22 @@ final class StudioPackagePanel {
       this.refreshRunning();
       return;
     }
-    this.environment.setText(this.gameState.toString());
+    final String versionNote = StudioCompanion.versionNote(this.gameState);
+    this.environment.setText(this.gameState + (versionNote.isEmpty() ? "" : "\n" + versionNote));
     try {
       final Path root = UserBattleReplacement.root(this.gameState);
       final String previous = this.stored.getValue();
       this.stored.getItems().setAll(this.dartFieldReplacement
         ? StudioFieldReplacement.stored(this.gameState)
-        : StudioBattleReplacement.stored(this.gameState));
+        : StudioBattleReplacement.stored(this.gameState, this.battleCharacter.id()));
       this.stored.setValue(this.stored.getItems().contains(previous) ? previous : null);
       final int count = this.stored.getItems().size();
       this.builtStatus.setText("Built: " + (count == 0 ? "no package yet." : count == 1 ? "1 package in this environment." : count + " packages in this environment."));
-      final String selectionFile = this.dartFieldReplacement ? UserFieldReplacement.SELECTION : UserBattleReplacement.SELECTION;
+      final String selectionFile = this.dartFieldReplacement ? UserFieldReplacement.SELECTION : UserBattleReplacement.selectionName(this.battleCharacter.id());
       this.disable.setDisable(!AssetPublication.exists(root.resolve(selectionFile)));
       final var selected = this.dartFieldReplacement
         ? UserFieldReplacement.selected(this.gameState)
-        : UserBattleReplacement.selected(this.gameState);
+        : UserBattleReplacement.selected(this.gameState, this.battleCharacter.id());
       if(selected == null) {
         this.selection.setText("Active at next launch: none.");
       } else {
@@ -616,7 +642,7 @@ final class StudioPackagePanel {
 
   /** Called every few seconds while the tab is on screen. */
   void poll() {
-    if(this.dartReplacement) {
+    if(this.replaceable) {
       this.refreshRunning();
     }
   }
@@ -631,7 +657,7 @@ final class StudioPackagePanel {
       try {
         final String observed = this.dartFieldReplacement
           ? UserFieldReplacement.running(this.gameState)
-          : UserBattleReplacement.running(this.gameState);
+          : UserBattleReplacement.running(this.gameState, this.battleCharacter.id());
         if(observed != null) {
           text = "Drawing in a running game: confirmed for " + this.label(observed) + "\n" + observed;
         }
@@ -648,7 +674,7 @@ final class StudioPackagePanel {
       if(this.dartFieldReplacement) {
         StudioFieldReplacement.activate(this.gameState, chosen);
       } else {
-        StudioBattleReplacement.activate(this.gameState, chosen);
+        StudioBattleReplacement.activate(this.gameState, chosen, this.battleCharacter.id());
       }
       this.refreshSelection();
       this.report("Replacement activated: " + this.label(chosen) + ". Restart Play HD to use it.");
@@ -662,10 +688,10 @@ final class StudioPackagePanel {
       if(this.dartFieldReplacement) {
         StudioFieldReplacement.disable(this.gameState);
       } else {
-        StudioBattleReplacement.disable(this.gameState);
+        StudioBattleReplacement.disable(this.gameState, this.battleCharacter.id());
       }
       this.refreshSelection();
-      this.report("Replacement disabled (rolled back). Restart Play HD; the game then draws its own " + this.characterName + " model.");
+      this.report("Replacement disabled (rolled back). Restart Play HD; the game then draws its built-in " + this.characterName + " again.");
     } catch(final IOException | RuntimeException e) {
       this.report("Could not disable the replacement. " + e.getMessage());
     }
@@ -682,7 +708,7 @@ final class StudioPackagePanel {
       final Path root = UserBattleReplacement.root(this.gameState);
       final var pkg = this.dartFieldReplacement
         ? UserFieldReplacement.verify(root, this.stored.getValue())
-        : UserBattleReplacement.verify(root, this.stored.getValue());
+        : UserBattleReplacement.verify(root, this.stored.getValue(), this.battleCharacter.id());
       java.awt.Desktop.getDesktop().open(pkg.root().toFile());
     } catch(final IOException | RuntimeException e) {
       this.status.setText("Could not open the package folder. " + e.getMessage());
@@ -700,7 +726,7 @@ final class StudioPackagePanel {
         }
       }
       if(this.lastPackage != null && Files.isRegularFile(this.lastPackage.resolve("package.json"))
-          && (!this.dartReplacement || StudioCharacterPackage.validatePackage(this.lastPackage).ok())) {
+          && (!this.replaceable || StudioCharacterPackage.validatePackage(this.lastPackage).ok())) {
         sb.append("\npackage folder ").append(this.lastPackage).append('\n');
         try(Stream<Path> s = Files.walk(this.lastPackage)) {
           s.filter(Files::isRegularFile).sorted().forEach(p -> sb.append("  ").append(this.lastPackage.relativize(p)).append("  ").append(p.toFile().length()).append(" bytes\n"));
@@ -727,7 +753,7 @@ final class StudioPackagePanel {
         this.status.setText("Not built: " + String.join(" ", probe.blockers()));
         return null;
       }
-      if(this.dartReplacement) {
+      if(this.replaceable && !this.buildsWithoutEnvironment()) {
         if(this.gameState == null) {
           throw new IOException("Choose the game environment first.");
         }
@@ -754,7 +780,7 @@ final class StudioPackagePanel {
   private StudioCharacterPackage.Built finish(final StudioCharacterPackage.Built b) {
     this.lastPackage = b.dir();
     final String verb = b.alreadyExisted() ? "Verified existing package: " : "Package built and verified: ";
-    if(this.dartReplacement) {
+    if(this.replaceable && !this.buildsWithoutEnvironment()) {
       this.refreshSelection();
       this.stored.setValue(b.dir().getFileName().toString());
       this.report(verb + StudioDisplayNames.packageLabel(b.dir()) + ". It is not active until you press Activate Replacement.\n" + b.dir());

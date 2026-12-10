@@ -1,10 +1,10 @@
 #requires -Version 5.1
-# Opens HD Pose Studio with your own extracted game files, which importing and original animations need.
+# Opens LOD Character Studio with your own extracted game files, which importing and original animations need.
 [CmdletBinding()]
 param([string]$RetailFiles, [switch]$VerifyOnly)
 
 $ErrorActionPreference = 'Stop'
-$app = Join-Path $PSScriptRoot 'HD Pose Studio.exe'
+$app = Join-Path $PSScriptRoot 'LOD Character Studio.exe'
 if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Extract the complete Studio ZIP.' }
 if (!$RetailFiles -and !$VerifyOnly) { $RetailFiles = Read-Host 'Path to your extracted files folder (Enter for offline editing)' }
 foreach ($key in 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'CLASSPATH') {

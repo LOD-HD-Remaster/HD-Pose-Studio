@@ -259,7 +259,7 @@ public final class StudioClip {
   public static StudioClip parse(final StudioRig rig, final String text) {
     final JsonObject o = JsonParser.parseString(text).getAsJsonObject();
     if(o.get("version").getAsInt() != VERSION || !FORMAT.equals(o.get("format").getAsString())) {
-      throw new IllegalArgumentException("Not an HD Pose Studio animation clip");
+      throw new IllegalArgumentException("Not a LOD Character Studio animation clip");
     }
     final String sha = o.get("source_sha256").getAsString();
     if(!rig.sourceSha.equals(sha)) {

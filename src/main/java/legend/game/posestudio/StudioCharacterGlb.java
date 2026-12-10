@@ -1190,7 +1190,7 @@ public final class StudioCharacterGlb {
       return null;
     }
     final ByteBuffer b = ByteBuffer.wrap(d, s, len).order(ByteOrder.BIG_ENDIAN);
-    return new int[] {b.getInt(16), b.getInt(20)};
+    return new int[] {b.getInt(s + 16), b.getInt(s + 20)};   // absolute indices count from the start of the array, not from the image
   }
 
   /** Width and height from the first JPEG start-of-frame marker, or null. No decoding. */

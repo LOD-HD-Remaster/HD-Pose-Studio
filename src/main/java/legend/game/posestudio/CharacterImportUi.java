@@ -1,5 +1,6 @@
 package legend.game.posestudio;
 
+import legend.game.combat.hd.BattleCharacters;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -46,7 +47,7 @@ import java.util.function.Consumer;
  * Guided Studio intake and calibration for an imported character or a new revision.
  */
 final class CharacterImportUi {
-  static final String BANNER = "Calibrate and edit imported characters in Studio. Dart battle and field corrections can be exported for a matching imported game package.";
+  static final String BANNER = "Calibrate and edit imported characters in Studio. Battle corrections for all nine characters, and Dart field corrections, can be exported for a matching imported game package.";
   static final String[] STEP_TITLES = {"1 of 4: Choose a GLB", "2 of 4: Assign a Native target", "3 of 4: Validate and calibrate", "4 of 4: Associate native animations"};
   private static final StudioNativeProfiles.Profile DART = StudioNativeProfiles.byId("dart");
   private static final StudioNativeProfiles.Profile DART_FIELD = StudioNativeProfiles.byId("dart-native");
@@ -84,6 +85,13 @@ final class CharacterImportUi {
   final TextField file = new TextField();
   final Button browse = new Button("Browse...");
   final Label dropZone = new Label("Drop one .glb file here");
+  /** The limits the importer and the game actually enforce, stated before a file is chosen. */
+  final Label requirements = new Label("Model requirements\n"
+    + "• One self-contained .glb (glTF 2.0), uncompressed (no Draco or meshopt), up to " + (StudioCharacterGlb.MAX_FILE_BYTES >> 20) + " MB.\n"
+    + "• One mesh, one material and an embedded PNG or JPEG base-colour texture up to " + StudioCharacterGlb.MAX_TEXTURE_SIDE + " px per side. No blend shapes.\n"
+    + "• One skeleton with " + StudioCharacterGlb.MIN_JOINTS + " to " + StudioCharacterGlb.MAX_JOINTS + " joints; at most 4 weights per vertex, adding up to 1.\n"
+    + "• Up to " + String.format(java.util.Locale.ROOT, "%,d", StudioCharacterGlb.MAX_VERTICES) + " vertices. No weapons: the game supplies each character’s own.\n"
+    + "• Mixamo-style hand and finger names (RightHand, LeftHandIndex1, …) let the hands grip the weapon. Shana and Miranda cannot use a bow without them.");
   final CheckBox emptyHanded = new CheckBox("The GLB contains no weapons or held props");
   final ComboBox<StudioNativeProfiles.Profile> profileBox = new ComboBox<>();
   final Label targetStatus = new Label();
@@ -158,8 +166,8 @@ final class CharacterImportUi {
   static void showReimportDialog(final PoseStudioView view, final Path intakeDir) {
     try {
       final var source = StudioCharacterIntake.open(intakeDir);
-      if(!DART.id().equals(source.profileId) && (DART_FIELD == null || !DART_FIELD.id().equals(source.profileId))) {
-        throw new IOException("Reimport supports normal-form Dart in Battle or Standing Field.");
+      if(!isSupportedTarget(StudioNativeProfiles.byId(source.profileId))) {
+        throw new IOException("Reimport supports the normal battle form of a playable character, or Dart's standing field model.");
       }
       showImportDialog(view, source);
     } catch(final IOException ex) {
@@ -254,7 +262,7 @@ final class CharacterImportUi {
         if(plan.action() == StudioCharacterProfile.OpenAction.RECALIBRATE_FIRST) {
           final String revision = StudioCharacterIntake.calibrationRevision(in.dir);
           final javafx.scene.control.Alert ask = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, plan.check().plain() + "\n\nDetails:\n- " + String.join("\n- ", plan.check().messages())
-            + "\n\nCalibrate it again now, with the same choices as before? Your GLB is not changed. Animations and corrections made for the old calibration will not load afterwards.", javafx.scene.control.ButtonType.YES, javafx.scene.control.ButtonType.NO);
+            + "\n\nCalibrate it again now, with the same choices as before? Your GLB is not changed. " + StudioCharacterProfile.RECALIBRATION_WARNING, javafx.scene.control.ButtonType.YES, javafx.scene.control.ButtonType.NO);
           ask.setHeaderText("Recalibrate " + in.id);
           if(ask.showAndWait().orElse(javafx.scene.control.ButtonType.NO) != javafx.scene.control.ButtonType.YES) {
             view.importSay(in.id + " was not opened: its calibration is out of date. Open it again and choose Yes to recalibrate.");
@@ -350,13 +358,7 @@ final class CharacterImportUi {
         if(p == null) {
           return "";
         }
-        if(p == DART) {
-          return "Dart · Normal form · Battle";
-        }
-        if(DART_FIELD != null && p.id().equals(DART_FIELD.id())) {
-          return "Dart · Standing Normal Form · Field";
-        }
-        return p.displayName() + " · Unsupported";
+        return isSupportedTarget(p) ? targetName(p) : p.displayName() + " · Unsupported";
       }
 
       @Override
@@ -395,7 +397,9 @@ final class CharacterImportUi {
     g.add(this.browse, 2, 0);
     final Label step1Help = new Label("Use an empty-handed humanoid GLB with an embedded base-color texture, a skeleton rigged in your 3D tool, and skin weights.");
     step1Help.setWrapText(true);
-    this.steps[0] = new VBox(10, step1Help, this.dropZone, g, this.emptyHanded, this.validateButton, this.statusBanner);
+    this.requirements.setWrapText(true);
+    this.requirements.setStyle("-fx-font-size: 11px;");
+    this.steps[0] = new VBox(10, step1Help, this.requirements, this.dropZone, g, this.emptyHanded, this.validateButton, this.statusBanner);
 
     // ---- step 2
     this.targetStatus.setWrapText(true);
@@ -521,7 +525,12 @@ final class CharacterImportUi {
   }
 
   private static boolean isSupportedTarget(final StudioNativeProfiles.Profile p) {
-    return p != null && (p == DART || DART_FIELD != null && p.id().equals(DART_FIELD.id()));
+    return p != null && (BattleCharacters.byId(p.id()) != null || DART_FIELD != null && p.id().equals(DART_FIELD.id()));
+  }
+
+  private static String targetName(final StudioNativeProfiles.Profile p) {
+    final var character = BattleCharacters.byId(p.id());
+    return character == null ? "Dart · Standing Normal Form · Field" : character.displayName() + " · Normal form · Battle";
   }
 
   private boolean targetReady() {
@@ -550,9 +559,9 @@ final class CharacterImportUi {
           }
           locator = new NativeActorPreview.Locator(asset, meta.modelMember() / 33, selected.charId());
         } else {
-          asset = NativeActorPreview.identify(files, "battle", selected.nativeFile(), "characters/dart/textures/combat", "party");
+          asset = NativeActorPreview.identify(files, "battle", selected.nativeFile(), "characters/" + selected.id() + "/textures/combat", "party");
           if(!asset.model().sha256().equalsIgnoreCase(selected.nativeSha256()) || asset.parts() != selected.nativeParts()) {
-            throw new IOException("The native model does not match the qualified Dart Battle profile.");
+            throw new IOException("The native model does not match the qualified " + selected.displayName() + " battle profile.");
           }
           locator = new NativeActorPreview.Locator(asset, -1, selected.charId());
         }
@@ -561,10 +570,10 @@ final class CharacterImportUi {
         this.targetPreview.show(reference, 1, 1, 1);
         this.targetReference = reference;
         this.previewFiles = this.gameFiles;
-        this.targetStatus.setText((field ? "Ready · Dart · Standing Normal Form · Field" : "Ready · Dart · Normal form · Battle")
+        this.targetStatus.setText("Ready · " + targetName(selected)
           + (reference.poseWarning().isEmpty() ? "" : "\n" + reference.poseWarning()));
       } catch(final IOException | RuntimeException ex) {
-        this.targetStatus.setText((field ? "Dart Standing Field target unavailable. " : "Dart Battle target unavailable. ") + ex.getMessage());
+        this.targetStatus.setText(targetName(selected) + " target unavailable. " + ex.getMessage());
       }
     }
     this.targetPreview.setVisible(this.targetReference != null);

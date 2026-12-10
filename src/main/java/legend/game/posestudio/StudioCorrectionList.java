@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** The saved correction exports of one imported Dart character, each checked by the same validator a package build uses. */
+/** The saved correction exports of one imported character, each checked by the same validator a package build uses. */
 final class StudioCorrectionList {
   private static final String SUFFIX = ".animcorr.json";
 

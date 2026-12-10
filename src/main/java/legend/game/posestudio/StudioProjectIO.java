@@ -305,7 +305,7 @@ public final class StudioProjectIO {
 
   static StudioCorrectionLayer parseCorrectionFile(final StudioRig rig, final StudioClip clip, final JsonObject o, final Path file) throws IOException {
     if(!o.has("version") || o.get("version").getAsInt() != VERSION || !o.has("format") || !CORRECTION_FORMAT.equals(o.get("format").getAsString())) {
-      throw new IOException("Not an HD Pose Studio correction file: " + file.getFileName());
+      throw new IOException("Not a LOD Character Studio correction file: " + file.getFileName());
     }
     final boolean importedDart = ReplaySupport.supportsImportedDartAny(rig);
     final String expectedImportedDomain = ReplaySupport.supportsImportedDartField(rig) ? "field" : "battle";
@@ -401,7 +401,7 @@ public final class StudioProjectIO {
 
   static LoadedProject parseProject(final StudioRig rig, final JsonObject o, final Path file, final StudioWeaponConstraint outConstraint, final StudioContacts outContacts) throws IOException {
     if(o.get("version").getAsInt() != VERSION || !PROJECT_FORMAT.equals(o.get("format").getAsString())) {
-      throw new IOException("Not an HD Pose Studio project file: " + file.getFileName());
+      throw new IOException("Not a LOD Character Studio project file: " + file.getFileName());
     }
     if(!rig.sourceSha.equals(o.get("source_sha256").getAsString())) {
       throw new IOException("Project source_sha256 mismatch");

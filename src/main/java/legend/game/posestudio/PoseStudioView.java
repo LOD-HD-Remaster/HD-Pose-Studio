@@ -351,6 +351,8 @@ public final class PoseStudioView {
   private double savedTimelineDivider = 0.70;
   private final PauseTransition autosave = new PauseTransition(Duration.millis(500));
   private final Path workingFile;
+  /** True after the user chose Discard for a pose with no animation open. */
+  private boolean discardedPose;
   private final Path savedFile;
   private final Path animWorkingFile;
   private final Path animSavedFile;
@@ -706,6 +708,7 @@ public final class PoseStudioView {
       if(this.clip != null) {
         this.snapshotForRecovery();
       } else {
+        this.discardedPose = false;
         this.writeFile(this.workingFile, false);
       }
     });
@@ -1021,7 +1024,7 @@ public final class PoseStudioView {
     final String filename = this.currentProjectFile == null ? "Untitled" : this.currentProjectFile.getFileName().toString();
     final boolean battle = this.clip == null ? this.rig.isBattleRig : this.clip.isBattle();
     final String character = this.rig.character.isEmpty() ? "" : Character.toUpperCase(this.rig.character.charAt(0)) + this.rig.character.substring(1);
-    this.documentTitle.set("HD Pose Studio — " + filename + (this.hasUnsavedChanges() ? " *" : "")
+    this.documentTitle.set("LOD Character Studio — " + filename + (this.hasUnsavedChanges() ? " *" : "")
       + " [" + character + " · " + (battle ? "Battle" : "Field") + (this.rig.imported ? " · Imported" : "") + "]");
   }
 
@@ -1230,8 +1233,11 @@ public final class PoseStudioView {
   }
 
   private boolean confirmDiscardUnsaved(final String actionLabel) {
-    return this.document.allow(this.authoringState(), () -> this.askAboutEdits(actionLabel),
-      () -> this.clip != null ? this.saveProject() : this.writeFile(this.savedFile, true));
+    return this.document.allow(this.authoringState(), () -> {
+      final DocumentTransition.Choice choice = this.askAboutEdits(actionLabel);
+      this.discardedPose = choice == DocumentTransition.Choice.DISCARD && this.clip == null;
+      return choice;
+    }, () -> this.clip != null ? this.saveProject() : this.writeFile(this.savedFile, true));
   }
 
   private DocumentTransition.Choice askAboutEdits(final String actionLabel) {
@@ -1266,6 +1272,15 @@ public final class PoseStudioView {
   void endAuthoringSession() {
     this.autosave.stop();
     this.clearRecovery();
+    // Without an animation the autosave is the working pose, which the next launch loads: a discarded pose must not stay there.
+    if(this.discardedPose && Files.exists(this.workingFile)) {
+      try {
+        AuthoringFile.removeRecovery(this.workingFile, this.workingPoseRevision);
+      } catch(final IOException e) {
+        this.say("Could not remove the discarded working pose: " + e.getMessage());
+      }
+    }
+    this.discardedPose = false;
   }
 
   // ---- materials and shapes
@@ -4342,7 +4357,9 @@ public final class PoseStudioView {
     if(dir != null && !dir.isBlank()) {
       return Path.of(dir).toAbsolutePath().normalize();
     }
-    return null;
+    // Nothing chosen: the matching companion's corrections folder, when it already exists.
+    final Path state = StudioCompanion.detectState();
+    return state != null && Files.isDirectory(state.resolve("corrections")) ? state.resolve("corrections") : null;
   }
 
   private static Path correctionFolderPreference() {
@@ -4512,7 +4529,7 @@ public final class PoseStudioView {
     if(chosen != null) {
       return chosen;
     }
-    if(ReplaySupport.supportsImportedDart(this.rig)) {
+    if(ReplaySupport.supportsImportedBattle(this.rig)) {
       return s.instances().stream().filter(i -> ReplaySupport.liveImportedProblem(this.rig, null, i) == null).findFirst().orElse(s.instances().getFirst());
     }
     return s.instances().stream().filter(i -> this.rig.character.equalsIgnoreCase(i.character()) && this.rig.bindVersion == i.rigVersion()
@@ -4521,7 +4538,7 @@ public final class PoseStudioView {
 
   /** Plain-English compatibility of the game's character and clip with what is loaded here. Never claims a match it did not check. */
   String liveCompatibilityText(final LiveSnapshot.Instance i) {
-    if(ReplaySupport.supportsImportedDart(this.rig)) {
+    if(ReplaySupport.supportsImportedBattle(this.rig)) {
       final String problem = ReplaySupport.liveImportedProblem(this.rig, this.clip, i);
       return problem != null ? problem : this.clip == null ? "The imported battle package matches. Open a native animation to preview a correction."
         : "The imported battle package and native animation match. Joint and root corrections can be previewed.";
@@ -5741,7 +5758,7 @@ public final class PoseStudioView {
 
     final VBox poseTabBox = new VBox(8);
     poseTabBox.setPadding(new Insets(8));
-    final Label title = new Label("HD Pose Studio - " + this.rig.character);
+    final Label title = new Label("LOD Character Studio - " + this.rig.character);
     title.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
     this.jointLabel.setStyle("-fx-font-weight: bold;");
     poseTabBox.getChildren().addAll(title, new Label("Click a joint in the view or list, then drag rings or sliders."), this.jointLabel);
@@ -6045,7 +6062,7 @@ public final class PoseStudioView {
     this.inspectorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
     this.inspectorTabs.setMinWidth(0);
     this.inspectorTabs.setPrefWidth(340);
-    this.inspectorTabs.setAccessibleText("Pose Studio inspector");
+    this.inspectorTabs.setAccessibleText("LOD Character Studio inspector");
     this.inspectorTabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
       this.updateGuidePanel();
       if(this.packagePanel != null && b != null && b.getUserData() == InspectorTab.PACKAGE) {
@@ -6946,9 +6963,11 @@ public final class PoseStudioView {
     mExplorer.setOnAction(e -> PoseStudioApp.showSceneExplorer(this));
     final MenuItem mNativeActors = new MenuItem("Native Actor Inspection…");
     mNativeActors.setOnAction(e -> PoseStudioApp.showNativeActors(this));
+    final MenuItem mReplacements = new MenuItem("Character Replacements...");
+    mReplacements.setOnAction(e -> StudioReplacementsDialog.show(this));
     fileMenu.getItems().addAll(mExplorer, mNativeActors, new SeparatorMenuItem(), mLoadAnim, mLoadProj, this.menuSave, this.menuSaveAs, mRecoverPrevious, mRecover,
       new SeparatorMenuItem(), mImportCorr, mExportCorr, mCorrectionFolder, new SeparatorMenuItem(), mSavePose, mExportPose, new SeparatorMenuItem(), mImportWeapon,
-      mOpenImported, new SeparatorMenuItem(), mImportCharacter, mOpenCharacter);
+      mOpenImported, new SeparatorMenuItem(), mImportCharacter, mOpenCharacter, mReplacements);
     if(this.rig.imported) {
       final MenuItem mPackage = new MenuItem("Build or Activate Package...");
       mPackage.setOnAction(e -> this.showPackageTab());
@@ -7028,7 +7047,7 @@ public final class PoseStudioView {
           + "Navigate: Left/Right frame | Ctrl+Left/Right previous/next key | Home/End range ends | + / - zoom | 0 or F fit/selection | Ctrl+wheel zoom\n"
           + "Use FK/IK mode in the top bar; drag SplitPane dividers to resize panels.",
         ButtonType.OK);
-      a.setHeaderText("HD Pose Studio Controls");
+      a.setHeaderText("LOD Character Studio Controls");
       a.showAndWait();
     });
     helpMenu.getItems().addAll(this.helpMenuItems());
@@ -8170,7 +8189,7 @@ public final class PoseStudioView {
     }
     final FileChooser fc = new FileChooser();
     fc.setTitle("Import Pose as Corrective Key at the Playhead");
-    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio pose (*.pose.json)", "*.pose.json", "*.json"));
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LOD Character Studio pose (*.pose.json)", "*.pose.json", "*.json"));
     if(Files.isDirectory(this.saveDir)) {
       fc.setInitialDirectory(this.saveDir.toFile());
     }
@@ -8573,8 +8592,8 @@ public final class PoseStudioView {
 
   private void chooseAndLoadClip() {
     final FileChooser fc = new FileChooser();
-    fc.setTitle("Load HD Pose Studio Animation");
-    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio Animation (*.anim.json, *.clip.json)", "*.anim.json", "*.clip.json"));
+    fc.setTitle("Load LOD Character Studio Animation");
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LOD Character Studio Animation (*.anim.json, *.clip.json)", "*.anim.json", "*.clip.json"));
     if(Files.isDirectory(this.saveDir)) {
       fc.setInitialDirectory(this.saveDir.toFile());
     }
@@ -9050,7 +9069,7 @@ public final class PoseStudioView {
     if(this.clip == null) return false;
     final FileChooser fc = new FileChooser();
     fc.setTitle("Save Animation Project As");
-    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio Project (*.animproj.json)", "*.animproj.json"));
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LOD Character Studio Project (*.animproj.json)", "*.animproj.json"));
     fc.setInitialFileName(this.suggestedProjectName());
     final Path dir = this.currentProjectFile != null && this.currentProjectFile.toAbsolutePath().getParent() != null ? this.currentProjectFile.toAbsolutePath().getParent() : this.saveDir;
     if(Files.isDirectory(dir)) fc.setInitialDirectory(dir.toFile());
@@ -9081,7 +9100,7 @@ public final class PoseStudioView {
   private void chooseAndLoadProject() {
     final FileChooser fc = new FileChooser();
     fc.setTitle("Open Project");
-    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio Project (*.animproj.json)", "*.animproj.json"));
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LOD Character Studio Project (*.animproj.json)", "*.animproj.json"));
     if(Files.isDirectory(this.saveDir)) fc.setInitialDirectory(this.saveDir.toFile());
     final java.io.File chosen = fc.showOpenDialog(this.documentWindow());
     if(chosen != null) {
@@ -9430,7 +9449,7 @@ public final class PoseStudioView {
     }
     final FileChooser fc = new FileChooser();
     fc.setTitle("Export for the Game");
-    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("HD Pose Studio Correction (*.animcorr.json)", "*.animcorr.json"));
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LOD Character Studio Correction (*.animcorr.json)", "*.animcorr.json"));
     fc.setInitialFileName(correctionFilename(this.rig.character, this.friendlyClipName(), this.clip));
     final Path configured = configuredCorrectionsDir();
     final Path exportRoot = configured == null ? Path.of(System.getProperty("user.home"), "HD Pose Studio", "corrections") : configured;

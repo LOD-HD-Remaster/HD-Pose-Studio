@@ -266,7 +266,7 @@ final class ImportedCharacterPanel {
       }
       try {
         final String revision = StudioCharacterIntake.calibrationRevision(intake);
-        if(!this.view.importConfirmDiscard("recalibrate this character")) {
+        if(!confirmRecalibration() || !this.view.importConfirmDiscard("recalibrate this character")) {
           return;
         }
         StudioCharacterProfile.recalibrate(intake, this.files, revision);
@@ -283,7 +283,7 @@ final class ImportedCharacterPanel {
       try {
         final StudioCharacterProfile.Data d = StudioCharacterProfile.read(intake);
         final boolean on = d != null && ("ON".equals(d.repairMode) || "OPTIMIZER".equals(d.repairMode));
-        if(!this.view.importConfirmDiscard(on ? "go back to Original Weights" : "use Conservative Repair")) {
+        if(!confirmRecalibration() || !this.view.importConfirmDiscard(on ? "go back to Original Weights" : "use Conservative Repair")) {
           return;
         }
         StudioCharacterProfile.setRepair(intake, this.files, on ? StudioCharacterCalibration.RepairMode.OFF : StudioCharacterCalibration.RepairMode.ON);
@@ -293,6 +293,14 @@ final class ImportedCharacterPanel {
       }
     });
     return box;
+  }
+
+  /** Every path that replaces a calibration says what that costs before it happens. */
+  private static boolean confirmRecalibration() {
+    final javafx.scene.control.Alert ask = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, StudioCharacterProfile.RECALIBRATION_WARNING,
+      javafx.scene.control.ButtonType.YES, javafx.scene.control.ButtonType.NO);
+    ask.setHeaderText("Replace this calibration?");
+    return ask.showAndWait().orElse(javafx.scene.control.ButtonType.NO) == javafx.scene.control.ButtonType.YES;
   }
 
   /** Reads the profile record and compares it with the files (never changes them). */
@@ -400,7 +408,7 @@ final class ImportedCharacterPanel {
   }
 
   private boolean supportsAssociations() {
-    return this.profile != null && ("dart".equals(this.profile.id()) || "dart-native".equals(this.profile.id()))
+    return this.profile != null && (legend.game.combat.hd.BattleCharacters.byId(this.profile.id()) != null || "dart-native".equals(this.profile.id()))
       && !this.rig.calibrationFingerprint.isBlank();
   }
 

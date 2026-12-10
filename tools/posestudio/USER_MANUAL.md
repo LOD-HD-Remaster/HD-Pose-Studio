@@ -1,4 +1,4 @@
-# HD Pose Studio v0.3.1-beta: fallback page
+# LOD Character Studio v0.3.1-beta: fallback page
 
 The manual is the Interactive Academy: open `academy\index.html` in the Studio folder. Use this page only if the Academy cannot be opened.
 
